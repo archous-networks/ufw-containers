@@ -35,6 +35,7 @@ is kept rather than deleted because its *limitations* section is still live.
 
 | # | | | |
 |---|---|---|---|
+| **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
 
 ---
 

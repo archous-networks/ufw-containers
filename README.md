@@ -73,6 +73,11 @@ HTTP 400                            ← still wide open
 
 The firewall reports a rule that does nothing. → [How it is fixed](docs/architecture.md)
 
+That is IPv4. On Docker's defaults the **IPv6** half of the same published port is served
+by `docker-proxy` on the host, goes through `INPUT`, and is governed by plain ufw rules on
+the *published* port, so a remapped port needs a rule for each family.
+→ [caveats](docs/caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port)
+
 ---
 
 ## Documentation

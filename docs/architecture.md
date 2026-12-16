@@ -20,6 +20,12 @@ internet ──▶ PREROUTING (DNAT: 203.0.113.1:443 → 172.18.251.3:443)
 
 `INPUT`, where every ufw rule lives, is not on that path.
 
+That is the IPv4 path. With Docker's defaults (no v6 networks, `userland-proxy` on), the
+**IPv6** half of a published port is a `docker-proxy` listener on the host instead: it
+*does* traverse `INPUT`, is judged by the published port, and this tool's stanza never
+sees it. See
+[caveats.md](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port).
+
 ## What we insert
 
 `DOCKER-USER` is Docker's documented hook: it runs **first** in `FORWARD`, and Docker

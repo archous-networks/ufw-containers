@@ -65,7 +65,12 @@ Container addresses: `sudo ufw-docker containers`. Pin them with IPAM first, or 
 change on recreate — see [per-container.md](per-container.md).
 
 **Always the CONTAINER port**, never the published one. `18090:80` means `port 80`; a rule
-naming `18090` is accepted, listed by `ufw status`, and matches nothing.
+naming `18090` is accepted, listed by `ufw status`, and matches nothing **over IPv4**.
+
+Over IPv6 on Docker's defaults it is the reverse: `docker-proxy` serves `[::]:18090` as a
+host listener, so `18090` is the rule that governs v6 and `port 80` does nothing for it. A
+remapped port needs both. See
+[caveats.md](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port).
 
 ## Caveats on this page
 

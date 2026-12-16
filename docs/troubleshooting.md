@@ -16,7 +16,8 @@ published `8443:443`, the rule you need is `ufw allow 443`. See
 | check | |
 |---|---|
 | Is the tool wired? | `ufw-docker status` — "IPv4 wired (N jumps…)" |
-| Is it a remapped port? | use the **container** port |
+| Is it a remapped port? | use the **container** port for v4; for v6 via `docker-proxy`, the **published** port too ([caveats](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port)) |
+| Was the drop logged `[UFW BLOCK]`, not `[UFW DOCKER BLOCK]`? | it took the `INPUT` path: v6 via `docker-proxy`, rootless, or `--network host`. Plain ufw rules on the published port decide it |
 | Is it a destination-IP rule? | those never match; use port or source |
 | Is it a new Docker network? | look for `SUBNET DRIFT` below |
 | Is it a `--network host` container? | ufw already governs it via INPUT |

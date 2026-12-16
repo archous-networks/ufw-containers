@@ -17,6 +17,11 @@ Pinned by a test so it cannot regress silently. Fixing it properly would mean tr
 ufw's rules into `DOCKER-USER` with `--ctorigdstport`, which is a resident translator
 rather than a static stanza.
 
+**That table is IPv4 only** (and IPv6 on a v6-enabled Docker network). With Docker's
+defaults, IPv6 to the same published port never reaches DNAT and is judged by the
+**published** port instead, so a remapped port needs a rule for each. See
+[IPv6 to a published port goes through docker-proxy](#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port).
+
 ## Destination-IP rules match the CONTAINER, not the host
 
 ```bash
@@ -115,6 +120,68 @@ has them and we are not wired — a v4-only setup that looks complete is worse t
 > `0.0.0.0` only, so a v6 probe of it gets a TCP RST and returns `000` — identical to a
 > correctly blocked port. That cost a real debugging round here: the firewall was working
 > the entire time and the service was not listening.
+
+## IPv6 to a published port goes through docker-proxy — judged by the PUBLISHED port
+
+The section above is about v6-enabled Docker *networks*. The common case is the other one:
+a host with global IPv6, Docker on its defaults (no v6 networks, `userland-proxy` on).
+Docker still publishes every port on `[::]` too, but there is nothing to DNAT to, so it
+does it with **`docker-proxy`, a userspace listener on the host**:
+
+```
+$ ps -eo args | grep docker-proxy
+docker-proxy -proto tcp -host-ip 0.0.0.0 -host-port 19089 -container-ip 172.17.0.2 -container-port 80
+docker-proxy -proto tcp -host-ip ::      -host-port 19089 -container-ip 172.17.0.2 -container-port 80
+$ ip6tables -t nat -S | grep -c 19089
+0
+```
+
+So the v6 half of a published port behaves like a [rootless](#rootless-docker--tested-now-and-the-expectation-was-half-wrong)
+port, not like a bridge container: it arrives on `INPUT`, this tool's stanza never sees
+it, and ordinary ufw rules govern it, **by the published port and under ufw's default
+policy**.
+
+Measured on a production host (Debian 13, Docker 29.6.1, iptables-nft, ufw 0.36.2), one
+container published `-p 19089:80`, probed from a network namespace over a veth (v4
+`10.199.0.1`, v6 `fd00:199::1`). The host already had `ufw allow 80/tcp` for an unrelated
+reverse proxy and default-deny incoming:
+
+| probe | rule in place | result | why |
+|---|---|---|---|
+| v4 → `:19089` | `allow 80/tcp` (container port) | `200` | DNAT first, then `ufw-user-input` matches port 80 |
+| v6 → `:19089` | `allow 80/tcp` (container port) | `000`, logged `[UFW BLOCK] … DPT=19089` | `INPUT`, published port, default policy; the port-80 rule is irrelevant |
+| v6 → `:19089` | `+ allow from fd00:199::2 to any port 19089` | `200` | a plain rule on the **published** port governs it |
+| v6 → `:19089` | that rule deleted | `000` | |
+
+Note the log prefix: `[UFW BLOCK]`, ufw's own, not `[UFW DOCKER BLOCK]`. That is the
+quickest way to tell which path a dropped packet took.
+
+What follows from it:
+
+- **A remapped port needs two rules.** `-p 8080:80`, VPN-only, is
+  `ufw allow from <vpn> to <docker subnet> port 80` + `ufw deny to <docker subnet> port 80`
+  for v4, **and** `ufw allow from <vpn> to any port 8080` + `ufw deny 8080/tcp` for v6.
+  Neither pair covers the other family. A 1:1 port (`5173:5173`) is covered by one pair.
+- **A port-only rule on the container port does not reach v6.** `allow 80/tcp` opened the
+  container on v4 (the [port-only hazard](#a-port-only-rule-applies-to-the-host-and-to-containers))
+  and did nothing for v6.
+- **ufw's default policy applies to the v6 half.** On `default deny incoming` it is closed
+  until allowed; on `default allow incoming` it is **open**, while the v4 half of the same
+  port is closed by our stanza. The two families of one port behave oppositely.
+- **The container never sees the client's v6 address.** `docker-proxy` connects from the
+  bridge gateway: the probe above was logged by the container as `172.17.0.1`, not
+  `fd00:199::2`. ufw still sees the real source (it filters on `INPUT`, before the proxy),
+  so `ufw allow from <v6 addr>` works; an **application-level** allowlist behind the
+  proxy (a reverse proxy's `remote_ip`, an app's IP check) sees only the gateway and
+  will refuse, or worse admit, every v6 client alike.
+- **`status` says nothing about it.** It reports *"Docker has no v6 networks; nothing to
+  wire"*, which is true of the stanza and silent about published ports that are reachable
+  over v6 — the same false all-clear the rootless section calls the real defect. See
+  TODO.md, V1.
+
+Not yet in the suite: this was measured once, by hand. `userland-proxy: false` in
+`daemon.json` removes the `[::]` listeners entirely (v6 to a published port then gets a
+TCP RST); that has not been measured here.
 
 ## ufw's own `IPV6=no` makes the v6 stanza dead text
 
