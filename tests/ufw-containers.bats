@@ -294,6 +294,11 @@ teardown() {
         sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/restore-new-binary"
         reinstall || true
     fi
+    # A test that planted a 1.x binary at its own path (plant_old_binary).
+    if [ -f "$BATS_FILE_TMPDIR/remove-old-binary" ]; then
+        sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/remove-old-binary"
+        reinstall || true
+    fi
     # A test that repoints or disables the self-heal unit hands us the original
     # up front. A unit file left mutated is invisible until the next boot --
     # exactly the failure these tests exist to catch, manufactured by the suite.
@@ -1727,6 +1732,20 @@ older_tool() {
     [ -s "$2" ]
 }
 
+# $1 = a 1.x copy. It has to sit at its real path: its self-heal unit calls
+# /usr/local/sbin/ufw-docker, and its `install` ends in its own `status`, which
+# exits 1 while that file is missing. Run from a temp dir it "fails" on a host
+# it wired correctly -- one test failed for that, and another SKIPPED for it.
+plant_old_binary() {
+    touch "$BATS_FILE_TMPDIR/remove-old-binary"
+    sudo install -m 0755 "$1" /usr/local/sbin/ufw-docker
+}
+
+# Succeeds only if the command finds nothing. Errexit ignores a failing
+# `! cmd`, so as a statement anywhere but a test's last line it checks nothing.
+absent() { if "$@" >/dev/null 2>&1; then echo "still there: $*" >&2; return 1; fi; }
+ipt_mentions() { case "$(sudo iptables -S)" in *"$1"*) return 0 ;; esac; return 1; }
+
 @test "upgrading the real 1.0.1 moves everything off the old name, ufw-docker" {
     local old=/usr/local/sbin/ufw-docker new=/usr/local/sbin/ufw-containers
     local unit=/etc/systemd/system/ufw-docker-selfheal.service v1="$BATS_TEST_TMPDIR/v1"
@@ -1737,7 +1756,7 @@ older_tool() {
     sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
     sudo mv "$new" "$BATS_TEST_TMPDIR/new.saved"
     echo "$BATS_TEST_TMPDIR/new.saved" > "$BATS_FILE_TMPDIR/restore-new-binary"
-    sudo install -m 0755 "$v1" "$old"
+    plant_old_binary "$v1"
     sudo "$old" install $(install_args)
     # Each of these must be TRUE first, or "gone afterwards" proves nothing.
     sudo test -f "$unit"
@@ -1749,16 +1768,16 @@ older_tool() {
     # The new tool understands the old wiring before it touches it.
     run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'wired by version 1.0.1'
-    ! echo "$output" | grep -q 'NOT installed'
+    absent grep -q 'NOT installed' <<< "$output"
 
     sudo "$REPO/ufw-containers" install $(install_args)
 
     [ "$(stanza_count)" -eq 1 ]
     sudo grep -q '^# BEGIN UFW-CONTAINERS$' "$AFTER4"
-    ! sudo grep -q 'DOCKER-UFW\|ufw-docker' "$AFTER4"
-    ! sudo grep -q 'ufw-docker' "$BEFORE_INIT"
-    ! sudo test -e "$unit"
-    ! sudo iptables -S | grep -q 'ufw-docker'
+    absent sudo grep -q 'DOCKER-UFW\|ufw-docker' "$AFTER4"
+    absent sudo grep -q 'ufw-docker' "$BEFORE_INIT"
+    absent sudo test -e "$unit"
+    absent ipt_mentions ufw-docker
     sudo iptables -S ufw-containers-logging-deny >/dev/null
     sudo cmp "$REPO/ufw-containers" "$new"
     [ "$(systemctl is-enabled ufw-containers-selfheal.service)" = enabled ]
@@ -1774,22 +1793,22 @@ older_tool() {
     sudo ufw reload >/dev/null
     [ "$(jumps)" -gt 0 ]
     [ "$(active)" -eq 1 ]
-    ! sudo iptables -S | grep -q 'ufw-docker'
+    absent ipt_mentions ufw-docker
 }
 
 @test "remove from the new tool fully undoes a 1.0.1 install" {
     local v1="$BATS_TEST_TMPDIR/v1"
     [ ! -e /usr/local/sbin/ufw-docker ] || skip "this host has its own ufw-docker"
     older_tool legacy "$v1" || skip "1.0.1 is not available (needs tags)"
-    chmod +x "$v1"
     sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
-    sudo "$v1" install $(install_args)
+    plant_old_binary "$v1"
+    sudo /usr/local/sbin/ufw-docker install $(install_args)
     [ "$(stanza_count)" -eq 1 ]
 
     sudo "$REPO/ufw-containers" remove --force
     [ "$(stanza_count)" -eq 0 ]
-    ! sudo grep -qs 'Managed by ufw-docker' "$BEFORE_INIT"
-    ! sudo test -e /etc/systemd/system/ufw-docker-selfheal.service
+    absent sudo grep -qs 'Managed by ufw-docker' "$BEFORE_INIT"
+    absent sudo test -e /etc/systemd/system/ufw-docker-selfheal.service
     reinstall
 }
 
@@ -1804,12 +1823,22 @@ older_tool() {
     local old="$BATS_TEST_TMPDIR/prev"
     older_tool prev "$old" || skip "no previous revision (shallow clone, and no tests/.prev-prev)"
     chmod +x "$old"
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
+    if ! grep -q '^OLD_BIN=' "$old"; then      # a 1.x file: see plant_old_binary
+        [ ! -e /usr/local/sbin/ufw-docker ] || skip "this host has its own ufw-docker"
+        plant_old_binary "$old"
+        old=/usr/local/sbin/ufw-docker
+    fi
 
-    # The old revision installs, or this test has nothing to upgrade FROM.
-    # Skip rather than fail: an old revision refusing this host is a fact about
-    # that revision, not a regression in the current one.
+    # Skip only if the old revision REFUSED this host and wrote nothing: that is
+    # a fact about that revision. If it wrote its stanza and then reported a
+    # problem, this test set it up wrongly, and a skip would hide that.
     run sudo "$old" install $(install_args)
-    [ "$status" -eq 0 ] || skip "the previous revision does not install here (rc=$status)"
+    if [ "$status" -ne 0 ]; then
+        [ "$(stanza_count)" -eq 0 ] && skip "the previous revision refuses this host (rc=$status)"
+        printf '%s\n' "--- previous revision's install exited $status ---" "$output" >&3
+        return 1
+    fi
     [ "$(stanza_count)" -eq 1 ]
 
     # Now the upgrade.
