@@ -22,7 +22,7 @@ Keep that if you change anything here.
 is worth stating plainly because an earlier version of this tool broke it.
 
 1. **Finds the real sshd port(s)**, in order: systemd socket activation
-   (`ssh.socket`/`sshd.socket` `ListenStream`), then `sshd -T`, then the listening
+   (an *active* `ssh.socket`/`sshd.socket`), then `sshd -T`, then the listening
    sockets, then 22 — and it **says which source it used**:
    ```
    sshd port(s): 22  (from: sshd -T)
@@ -44,20 +44,28 @@ is worth stating plainly because an earlier version of this tool broke it.
    `ufw allow in on wg0` writes `-A ufw-user-input -i wg0 -j ACCEPT`, with no port at
    all — see below.
 
-3. **Falls back to the newest forensic snapshot.** Every previous rescue copied
-   `user.rules` into `/var/backups/ufw-rescue-*`, so if ufw's own file has since been
-   reset the real rules are still recoverable. Recovering beats inventing.
+   **Denies are replayed too, and the order is kept**, because iptables is first-match:
+   "allow the VPN, then deny 22" is a different policy backwards. (Up to 1.0.1 each rule
+   was inserted at position 1, which did reverse them and could lock the operator out.)
+   Established SSH connections are accepted ahead of the block, so a deny cannot cut the
+   session running the rescue. `ufw limit` is replayed as a plain allow until ufw is back.
 
-4. **Invents nothing** if neither has a rule permitting the port:
+3. **Invents nothing** if `user.rules` has no rule permitting the port. That may be deliberate
+   on a console- or overlay-only host, so it is a warning, not a failed rescue:
    ```
-   no rule permitting port 22 found in user.rules or any snapshot
+   no rule permitting port 22 found in user.rules
      NOT inventing one. If ufw never allowed 22, opening it now
      would grant access that never existed rather than restore it.
    ```
    `rescue --open` exists for the deliberate "get me in regardless" case, and is
    explicit about what it costs.
 
-5. **Removes exactly what it added** once ufw has its own rules back — tracked, not
+   Older rescue snapshots are not consulted either: a rule that is only in one may have
+   been removed on purpose. (1.0.1 and earlier claimed to fall back to the newest, but
+   always read the one just taken.) If you lost rules by accident, look in
+   `/var/backups/ufw-rescue-*/user.rules` and re-add the ones you want.
+
+4. **Removes exactly what it added** once ufw has its own rules back — tracked, not
    guessed.
 
 ### Why it no longer inserts a blanket ACCEPT

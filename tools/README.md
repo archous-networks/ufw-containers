@@ -80,7 +80,7 @@ answers that matter most:
 | **mixed backends** | rules present in *both* subsystems. Both are evaluated by the kernel and a `DROP` in either wins, so filtering breaks in ways neither ruleset explains |
 | **Swarm / rootless** | both take packet paths this tool does not hook. `install` would appear to succeed and filter nothing |
 | **ufw version + default policy** | `deny (incoming)` is assumed throughout |
-| **before.init** | a customised one means `install` will refuse, by design |
+| **before.init** | a customised one means `install` will refuse, by design, unless it already empties `DOCKER-USER` |
 | **SSH port** | `sshd -T`, listening sockets and `ssh.socket` can disagree; the recovery path depends on getting this right |
 
 ### Reading the output

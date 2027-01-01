@@ -136,7 +136,7 @@ tested". It now prints `A9 IS NOT COVERED BY THIS LEG` whenever it skips.
 
 | base | rootless |
 |---|---|
-| Debian 11 / 12 | **covered** — `docker.io` ships the upstream wrapper |
+| Debian 11 / 12 / 13 | **covered** — `docker.io` ships the upstream wrapper |
 | Debian 10 | no — `rootlesskit`/`slirp4netns` are not in the buster archive |
 | Ubuntu 22.04 / 24.04 | **not covered.** `docker.io` 29.x ships neither `dockerd-rootless.sh` nor `docker-ce-rootless-extras`, and invoking `rootlesskit` directly gets a daemon that panics inside its own `Shutdown` path during `NewDaemon` |
 
@@ -175,7 +175,7 @@ live, and because the kernel caveat below is a standing limitation, not a finish
 | environment | status |
 |---|---|
 | iptables-legacy | **done.** A11 green; evidenced by run 39868550084, and now by a `legacy` leg per distro |
-| Debian 10 / 11 / 12, Ubuntu 22.04 / 24.04 | **done.** `tests/container-leg.sh`, run per distro × backend on every push |
+| Debian 10 / 11 / 12 / 13, Ubuntu 22.04 / 24.04 | **done.** `tests/container-leg.sh`, run per distro × backend on every push |
 | rootless Docker | **done** — A9 above; a rootless daemon beside a rootful one, per push |
 | Swarm | closed as out of scope — see `caveats.md` |
 
@@ -224,69 +224,28 @@ all be refused, 200 against an ALLOW must all succeed, and the rule set must be
 byte-identical afterwards. One leaked connection is a failure, and a leak is precisely
 what a conntrack or ordering bug looks like: invisible one connection at a time.
 
-### The one that is still open: the kernel is always the runner's
+### The third, the kernel: closed for Debian by real VMs
 
-A leg is that distro's **userspace** on whatever kernel the runner boots. `debian:10`
-is Debian 10 tooling on a 6.x kernel, not the 4.19 a real Debian 10 box runs. A failure
-that needs the distro's own kernel is not caught, and no amount of containers fixes it.
+A container leg is a distro's **userspace** on whatever kernel the runner boots, and no
+number of containers changes that. This was recorded as needing paid or self-hosted
+runners. Measured on 2026-10-23, it does not: the free runners expose `/dev/kvm`.
 
-**What would close it:** real VMs per distro. This was recorded as needing self-hosted
-runners or a nested-virt provider, and **that turned out to be false** — see *Measured:
-the free runners can do this* below.
+`tests/vm-leg.sh` now boots Debian 10, 11, 12 and 13 on their own kernels (4.19, 5.10, 6.1
+and 6.12), on both iptables backends, and runs the whole suite inside. That is eight legs
+on every push, roughly 7 to 17 minutes each, so nothing had to become a nightly. GitHub
+does not promise `/dev/kvm`, so the script refuses to run without it instead of falling
+back to emulation.
 
-**Narrowed, not closed.** Two things have changed since this was written.
+**Still open:**
 
-First, the pinned-runner split means the suite now spans **two** kernels rather than one,
-with a same-configuration control pair to isolate that axis. Both are modern; this buys
-breadth, not age.
+- **Ubuntu on its own kernel.** There are no Ubuntu VM legs.
+- **A cold boot inside the VM.** The legs boot once and run the suite. They do not empty
+  `DOCKER-USER`, power-cycle and watch self-heal repair it; see
+  [testing.md](docs/testing.md#the-part-of-cold-boot-that-is-not-automated-yet).
+- **New userspace on an old kernel,** such as Docker CE on an old distro.
+  `vm-leg.sh <distro> <backend> ce` can build it, and CI does not run it.
 
-Second, the direction of the risk is clearer than the paragraph above implies, and the
-original framing overstated it. These legs run **old userspace on a new kernel**, and
-Linux's standing rule is that the kernel does not break userspace — so that is generally
-the *forgiving* combination. The pairing that actually worries is the reverse: new
-userspace on an old kernel, which is a genuine deployment shape (Docker CE from Docker's
-own apt repo on an old distro) and which no container leg builds.
-
-### Measured: the free runners can do this
-
-The routes table that used to sit here ranked four options by cost, and ranked them
-against the assumption that hardware virtualisation was the paid tier's privilege. The
-table said the point was "unconfirmed, and one `ls -l /dev/kvm` in a run settles it".
-
-**It was run, on 2026-10-23, and it settles it the other way.** On *standard*,
-free-for-public-repos runners:
-
-| | `ubuntu-24.04` | `ubuntu-22.04` |
-|---|---|---|
-| `/dev/kvm` | **present** | **present** |
-| mode | `0660 root:kvm`, and `runner` is not in that group | same |
-| `kvm-ok` | `KVM acceleration can be used` | `KVM acceleration can be used` |
-
-The group membership is the only obstacle and `sudo chmod 0666 /dev/kvm` removes it. With
-that done, both of these booted under `-accel kvm` on a free runner, from a true power-on:
-
-```
-Linux version 4.19.0-21-amd64      <- Debian 10's own kernel
-Linux version 6.1.0-50-amd64       <- Debian 12's own kernel
-```
-
-That 4.19 is precisely what the paragraph above says no container can reach.
-
-**So the ranking is gone rather than reordered.** QEMU-under-TCG existed only as the free
-option when KVM looked paid; a self-hosted cloud box and larger runners both bought
-something the free tier already has; UML was never promising. There is one route now, and
-it costs nothing.
-
-**What is still unmeasured — stated, because it is the part that decides the shape.** A
-boot is not a leg. Whether a whole leg (cloud image, Docker, ufw, the suite, results
-back out) fits a per-push budget or wants to be nightly has *not* been measured. An
-attempt to time KVM against TCG in the same probe measured nothing useful: the installer
-initrd reaches a prompt and waits, so both runs hit their `timeout` ceiling and the two
-numbers that came back were the ceilings. The comparison is moot regardless, since there
-is no longer a reason to emulate.
-
-A VM is the only thing that closes **both** this and the remaining half of cold boot, so
-it should be one job that does both.
+**Brings it forward:** a fault that only shows on one of those.
 
 ---
 

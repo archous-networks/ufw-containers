@@ -18,7 +18,7 @@ published `8443:443`, the rule you need is `ufw allow 443`. See
 | Is the tool wired? | `ufw-docker status` — "IPv4 wired (N jumps…)" |
 | Is it a remapped port? | use the **container** port for v4; for v6 via `docker-proxy`, the **published** port too ([caveats](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port)) |
 | Was the drop logged `[UFW BLOCK]`, not `[UFW DOCKER BLOCK]`? | it took the `INPUT` path: v6 via `docker-proxy`, rootless, or `--network host`. Plain ufw rules on the published port decide it |
-| Is it a destination-IP rule? | those never match; use port or source |
+| Does it name a destination IP? | the **host's** address never matches; the **container's** does ([per-container.md](per-container.md)) |
 | Is it a new Docker network? | look for `SUBNET DRIFT` below |
 | Is it a `--network host` container? | ufw already governs it via INPUT |
 
@@ -64,6 +64,22 @@ journalctl -t ufw-docker-selfheal -b
 
 If it is not installed, `sudo ufw-docker install` enables it.
 
+## `status` warns "ufw has no rule permitting SSH"
+
+Nothing is broken: ufw was never told to allow it. Leave it if that is deliberate. If you
+do log in over SSH, add a rule before you depend on it:
+
+```bash
+sudo ufw allow from <your-ip> to any port <ssh-port> proto tcp
+```
+
+`rescue` will not help, because it only restores rules you already have.
+
+## `install` refused my `before.init`
+
+Your own file has to empty `DOCKER-USER`. Add the snippet `install` prints, make the file
+executable and re-run `install`. → [before-init.md](before-init.md#if-you-already-have-a-beforeinit)
+
 ## `chain ... is incompatible, use 'nft' tool`
 
 ufw's chains ended up in native nft syntax and iptables cannot touch them.
@@ -85,7 +101,7 @@ and nothing would be filtered.
 sudo ufw-docker platforms     # the matrix, and where this host sits in it
 ```
 
-Two kinds of check fail here:
+The checks that can fail here:
 
 | failure | meaning |
 |---|---|
@@ -93,6 +109,8 @@ Two kinds of check fail here:
 | `mixed-backends` | rules exist in **both** iptables backends; the kernel evaluates both and a `DROP` in either wins |
 | `swarm` | Swarm publishes through its own ingress mesh, a path this tool does not hook |
 | `rootless` | rootless Docker publishes via a userspace proxy, so traffic never reaches `DOCKER-USER` |
+| `firewall-backend` | Docker is using its nftables backend, which has no `DOCKER-USER` chain |
+| `docker-user-unreachable` | `FORWARD` does not jump to `DOCKER-USER`; often `"iptables": false` in `daemon.json` |
 | `ufw-paths` | ufw's rules files are not where ufw itself says they are |
 
 **`mixed-backends` is the one to take seriously even though it sounds procedural.** It is
@@ -150,7 +168,7 @@ hook), not at boot.
 | | |
 |---|---|
 | 0 | wired and healthy |
-| 1 | something needs attention — drift, missing hook, half-built ufw, v6 unwired |
+| 1 | something needs attention — drift, missing hook, half-built ufw, an SSH rule that did not load, a self-heal unit that cannot run, v6 unwired |
 
 Suitable for cron:
 

@@ -8,26 +8,9 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-## Suggested order
-
-Not a rule, but these have real dependencies on each other:
-
-1. ~~**X1 + D4 + D5 together.**~~ **Done** — see *Implemented* below.
-2. ~~**A11**~~ and ~~**E10 stage 1**~~ — **Done**, see *Implemented* below.
-3. ~~**B6, B7**~~ — **Done**, see *Implemented* below.
-4. ~~**F1 + F2**~~ — **Done**, see *Implemented* below. The machinery exists; **cutting
-   the actual `v1.0.0` tag is a decision, not a task**, and is left to the maintainer.
-5. ~~**D3 last**~~ — **Done**, see *Implemented* below.
-
-**Everything on this list is done.** The table below is empty; what remains is in
-[FUTURE.md](FUTURE.md), reviewed and deliberately deferred, each with what would bring
-it forward.
-
-Since then, **X2 has also been pulled forward out of FUTURE.md and completed** — the
-real CI matrix. Ten legs, each running the whole suite inside an actual Debian or Ubuntu
-release on both iptables backends. It found three genuine bugs on its first run, all of
-them only visible on an old or a very new environment; see FUTURE.md's X2 entry, which
-is kept rather than deleted because its *limitations* section is still live.
+**Open, in this order: V1, then N1, then P1.** The rest of this file records what was done and why.
+Entries there describe the code as it was when they were written; where a later release
+changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
 ---
 
@@ -36,10 +19,63 @@ is kept rather than deleted because its *limitations* section is still live.
 | # | | | |
 |---|---|---|---|
 | **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
+| **N1** | S1 [decided 2027-01-01] | **Rename to `ufw-containers`, as 2.0.0** | See *N1* below |
+| **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
+
+### N1 · Rename to `ufw-containers`
+
+`chaifeng/ufw-docker` is older, far better known, and works differently, yet shares our
+command name and two subcommands (`install`, `status`). Following the wrong guide on a live
+firewall is the risk. Not `docker-ufw`: the same two words, and the naming pattern of a
+Docker CLI plugin. Ships after 1.0.2 and V1, as its own release.
+
+Rename once, to names that do not assume Docker, so P1 does not force a second migration:
+
+| on an installed host | |
+|---|---|
+| `/usr/local/sbin/ufw-docker` | new path, plus a stub at the old one that points to the new name. **Only replace a file that is ours**: the other project uses the same filename |
+| stanza markers, `Managed by ufw-docker` in `before.init` | recognise **both** old and new, or an upgrade leaves two stanzas or refuses its own hook |
+| `ufw-docker-selfheal.service` | disable and remove the old unit, or two run at boot |
+| `after*.rules.ufw-docker-bak-*`, `before.init.ufw-docker-backup` | `remove` must still restore from the old names |
+| `ufw-docker-logging-deny` chain | the old chain must not linger after an upgrade |
+| syslog tags, `/var/log/ufw-docker-selfheal.log`, `[UFW DOCKER BLOCK]` | people may alert on these; list each change in the release notes |
+
+Also: publish the release asset under both names for a while, because GitHub redirects a
+renamed repo but not a renamed file. Check the name against the Debian and Ubuntu archives
+first. CI must upgrade from a real 1.0.x, on every leg, and prove nothing old survives.
+
+### P1 · Podman
+
+Nothing here has been tried against Podman. What has to be measured first:
+
+- **Rootful:** there is no `DOCKER-USER`, so this needs another hook. Which chains its
+  network backend creates, whether they are iptables or native nftables, and what survives
+  `ufw reload` and a boot.
+- **Rootless:** expected to behave like rootless Docker, a userspace listener on `INPUT`
+  that plain ufw already governs. If so the job is to name it in `status`, not wire it.
+- **Both engines on one host.**
+
+If rootful Podman is native nftables, it may share a second implementation with Docker's
+nftables backend; see [FUTURE.md](FUTURE.md), H2.
 
 ---
 
 ## Implemented since this list was written
+
+- **1.0.2: one answer to "does ufw permit SSH here".** `status`, `install`, self-heal and
+  `rescue` each had their own. Only `rescue` understood custom ports and interface rules,
+  so `status` told a healthy host on port 2222 to run `rescue`, and self-heal really did
+  run it on an interface-only host, stripping the stanza. All four now ask `ssh_access`.
+  No SSH rule at all is a warning, because it can be deliberate.
+- **1.0.2: `rescue` keeps the order of your rules.** It inserted each at position 1, which
+  reversed them, so allow-then-deny became deny first. It also never showed its GUESS
+  warning (the variable was set in a subshell), could not see a port set through
+  `ssh.socket` (it asked systemd for a property that does not exist), and claimed a
+  snapshot fallback that could not work. The fallback is gone, because it would have
+  restored access somebody may have removed on purpose; the rest is fixed.
+- **1.0.2: a customised `before.init` can be accepted.** `install` printed a snippet and
+  then refused the file with the snippet in it. `remove` no longer touches a file that is
+  not ours.
 
 - **The runner images are pinned, and the kernel is now an axis.** Every job said
   `runs-on: ubuntu-latest`, so all fourteen shared one kernel — and that label is
@@ -73,7 +109,7 @@ is kept rather than deleted because its *limitations* section is still live.
   v28.0.0 and master. Reading that source also turned up Docker's **nftables firewall
   backend**, in which `DOCKER-USER` does not exist at all (`if nftables.Enabled() {
   return }`). Now a preflight refusal with its own selftest. See
-  [FUTURE.md](FUTURE.md#h2).
+  [FUTURE.md](FUTURE.md#h2--is-dockers-preservation-of-docker-user-contractual--answered).
 - **A9 closed.** Rootless Docker beside a rootful daemon is stood up per push. The
   prediction that such containers are "neither protected nor mentioned" was half wrong:
   ordinary ufw *does* govern them (their published port is a userspace listener on
@@ -252,8 +288,9 @@ is kept rather than deleted because its *limitations* section is still live.
   It used to insert a blanket `ACCEPT` when `user.rules` had no rule for the SSH port.
   That does not *restore* access on a host whose SSH is deliberately restricted — it
   *grants* access that never existed, unattended, because the self-heal unit runs rescue
-  at boot. Now: replay from `user.rules` → else replay from the newest
-  `/var/backups/ufw-rescue-*` snapshot → else **invent nothing** and point at `--open`.
+  at boot. Now: replay from `user.rules` → else **invent nothing** and point at `--open`.
+  (A snapshot fallback between the two was claimed here. It never worked, and 1.0.2
+  removed it.)
 
   **The live bug:** the matcher looked for `--dport <port>` only, so `ufw allow in on
   wg0` (`-A ufw-user-input -i wg0 -j ACCEPT`, no port) read as "no SSH rule" and that
@@ -273,6 +310,7 @@ is kept rather than deleted because its *limitations* section is still live.
   `--dport` rule, so the matcher looked correct here. Pure-logic self-tests exist
   precisely because the environment keeps voting.
 - **B7 — SSH port detection asks systemd first, and admits when it is guessing.**
+  *(Neither half worked until 1.0.2; see the top of this section.)*
   `systemctl show ssh.socket sshd.socket -p ListenStream` now leads the chain, because
   socket activation has been the Ubuntu default since 22.10 and `sshd -T` reports 22
   there while the socket listens elsewhere — a confident wrong answer that opens the

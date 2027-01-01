@@ -300,9 +300,9 @@ it is a real behaviour change at install time, and it is an outage if nobody sai
 **Untested, deliberately, and not on the roadmap.** This is a statement of scope, not a
 gap waiting to be filled: an untested claim of support is worse than a stated limitation.
 
-`subnets()` would pick up an overlay network's subnet, so `install` will appear to
-succeed and `status` will report everything wired. That tells you nothing, because Swarm
-does not take the packet path this tool hooks:
+`install` **refuses** when Swarm is active, and `status` reports it red. Forcing past that
+with `--unsupported --force` proves nothing, because Swarm does not take the packet path
+this tool hooks:
 
 | | |
 |---|---|
@@ -310,8 +310,7 @@ does not take the packet path this tool hooks:
 | `ingress` | published Swarm ports route through the routing mesh with IPVS load balancing, not plain DNAT. `DOCKER-USER` may not sit in that path at all |
 
 So the dangerous outcome is the familiar one: **wired-looking and filtering nothing**, for
-exactly the services you most wanted filtered. `status` cannot detect this and will not
-warn you.
+exactly the services you most wanted filtered. That is why it is a refusal.
 
 If you need Swarm, verify it yourself on a disposable host with the probe matrix in
 [testing.md](testing.md) before trusting any of it. Treat a pass as evidence about your

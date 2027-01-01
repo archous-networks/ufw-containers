@@ -34,7 +34,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: syntax
         run: |
-          for f in ufw-docker tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
+          for f in ufw-docker tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: the operator-rule invariant actually fires
@@ -61,6 +61,16 @@ jobs:
         # INTERFACE read as "no SSH rule" and got the port opened to the world
         # unattended at boot. Pure logic, no firewall -- it belongs here.
         run: tests/ssh-detect-selftest.sh
+
+      - name: every decision made from that matcher is right
+        # status, install, selfheal and rescue each had their own idea of "has
+        # an SSH rule", and rescue replayed the rules in reverse. The hosts
+        # that matter (interface-only SSH, no SSH rule, allow-then-deny) are
+        # ones a live test must not turn its own host into, hence stubs.
+        run: tests/ssh-access-selftest.sh
+
+      - name: before.init instructions satisfy the check that printed them
+        run: tests/before-init-selftest.sh
 
       - name: Docker's firewall backend is classified correctly
         # moby's nftables backend has NO DOCKER-USER chain -- setupUserChains()
@@ -105,7 +115,7 @@ jobs:
         # the build -- and the file is clean at this level, so there is nothing
         # to grandfather in. Lower the severity rather than restoring `|| true`
         # if that ever stops being true.
-        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-docker tools/ufw-docker-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh
+        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-docker tools/ufw-docker-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh
 
       - name: Record this job's result for the README table
         if: always()
@@ -116,8 +126,8 @@ jobs:
           st=pass; [ "${{ job.status }}" = success ] || st=fail
           mkdir -p "$RUNNER_TEMP/result"
           printf 'lint\t%s\t-\t%s\t%s\t%s\t%s\n' \
-            'shellcheck, syntax and 8 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
-            'invariant, functions, version, SSH matcher, firewall backend, ufw IPv6 switch, nothing identifying, platform matrix' \
+            'shellcheck, syntax and 10 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
+            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, nothing identifying, platform matrix' \
             > "$RUNNER_TEMP/result/lint.tsv"
 
       - uses: actions/upload-artifact@v4
@@ -163,7 +173,7 @@ jobs:
       #     locked to a single kernel.
       #
       # Both are still modern kernels. Debian 10's own 4.19 is not reachable
-      # this way -- see docs/testing.md.
+      # this way; the `vm` job below boots it.
       fail-fast: false
       matrix:
         include:
@@ -392,7 +402,7 @@ jobs:
     #
     # The confound is real and worth stating: backend and kernel now vary
     # together, so a single red leg cannot by itself tell you which one did it.
-    # Two things resolve that. A kernel-specific fault hits all five legs of one
+    # Two things resolve that. A kernel-specific fault hits all six legs of one
     # backend, which is a distinctive signature; and the `bats` job runs the
     # identical configuration on both images as a deliberate control.
     runs-on: ${{ matrix.backend == 'nft' && 'ubuntu-24.04' || 'ubuntu-22.04' }}

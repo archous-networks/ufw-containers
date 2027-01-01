@@ -22,7 +22,7 @@ sudo ufw deny 8089/tcp      # ...and this now genuinely closes it
 That URL is a **release**, not the tip of `main`. Installing from `main` means whatever
 commit happened to be there when you ran it — possibly one mid-push — on a tool that
 rewrites your firewall. Pin a version with
-`releases/download/v1.0.0/ufw-docker`. → [releases.md](docs/releases.md)
+`releases/download/v1.0.2/ufw-docker`. → [releases.md](docs/releases.md)
 
 One file. No new commands to learn — you keep using `ufw`.
 
@@ -99,7 +99,7 @@ the *published* port, so a remapped port needs a rule for each family.
 | [Caveats](docs/caveats.md) | things that are true and will surprise you |
 | [Troubleshooting](docs/troubleshooting.md) | symptom → cause → fix |
 | [Testing](docs/testing.md) | the suite, the distro and IPv6 matrices, and two ways to break your own host |
-| [Known gaps](TODO.md) | triaged and worked; the list is currently **empty** — what it records is what was done, and why |
+| [Known gaps](TODO.md) | what is approved and still open, then what was done and why |
 | [Deferred](FUTURE.md) | reviewed and put off, each with what would bring it forward |
 
 ---
@@ -285,17 +285,17 @@ image carries no kernel. That difference is the reason both tables exist.
 
 Debian/Ubuntu with `ufw`, Docker, `iptables`, and root.
 
-Every push runs the full suite against **ten distro/backend combinations** —
-iptables 1.8.2 through 1.8.10, Docker 18.09 through 29.1 — plus the IPv6 legs on
-the native runner. The live results are in [the table above](#what-this-is-tested-against).
-On top of that, Debian 12 with ufw 0.36.2, Docker 29.7.1 and nftables-backed
-iptables 1.8.9 is exercised on real hardware, including across a real reboot, where
-ufw starts before Docker and the wiring survives intact.
+Every push runs the full suite against **twelve distro/backend combinations** in
+containers (Debian 10–13 and Ubuntu 22.04/24.04, iptables 1.8.2 through 1.8.11, each on
+nft and legacy), **eight virtual machines** that boot each Debian release's own kernel,
+and the IPv6 legs on the native runner. Docker ranges from 18.09 to 29.1. The live
+results are in [the table above](#what-this-is-tested-against). Debian 12 with Docker
+29.7.1 has also been exercised on real hardware across a real reboot, where ufw starts
+before Docker and the wiring survives intact.
 
 `install` refuses anything outside that set rather than filtering silently — see
-[supported.md](docs/supported.md). The one thing CI cannot give you is each distro's
-**own kernel**: a leg is that distro's userspace on the runner's kernel.
-→ [testing.md](docs/testing.md)
+[supported.md](docs/supported.md). Ubuntu is not covered on its own kernel: its legs are
+containers, on the runner's. → [testing.md](docs/testing.md)
 
 **IPv4 and IPv6.** v6 filtering is real but needs the Docker daemon to be doing v6
 itself — `"ipv6": true, "ip6tables": true` in `daemon.json`. Without that, Docker drops
