@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**One item is open: V1, below.** The rest of this file records what was done and why.
+**Open, in this order: V1, then N1, then P1.** The rest of this file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -19,6 +19,44 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 | # | | | |
 |---|---|---|---|
 | **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
+| **N1** | S1 [decided 2027-01-01] | **Rename to `ufw-containers`, as 2.0.0** | See *N1* below |
+| **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
+
+### N1 · Rename to `ufw-containers`
+
+`chaifeng/ufw-docker` is older, far better known, and works differently, yet shares our
+command name and two subcommands (`install`, `status`). Following the wrong guide on a live
+firewall is the risk. Not `docker-ufw`: the same two words, and the naming pattern of a
+Docker CLI plugin. Ships after 1.0.2 and V1, as its own release.
+
+Rename once, to names that do not assume Docker, so P1 does not force a second migration:
+
+| on an installed host | |
+|---|---|
+| `/usr/local/sbin/ufw-docker` | new path, plus a stub at the old one that points to the new name. **Only replace a file that is ours**: the other project uses the same filename |
+| stanza markers, `Managed by ufw-docker` in `before.init` | recognise **both** old and new, or an upgrade leaves two stanzas or refuses its own hook |
+| `ufw-docker-selfheal.service` | disable and remove the old unit, or two run at boot |
+| `after*.rules.ufw-docker-bak-*`, `before.init.ufw-docker-backup` | `remove` must still restore from the old names |
+| `ufw-docker-logging-deny` chain | the old chain must not linger after an upgrade |
+| syslog tags, `/var/log/ufw-docker-selfheal.log`, `[UFW DOCKER BLOCK]` | people may alert on these; list each change in the release notes |
+
+Also: publish the release asset under both names for a while, because GitHub redirects a
+renamed repo but not a renamed file. Check the name against the Debian and Ubuntu archives
+first. CI must upgrade from a real 1.0.x, on every leg, and prove nothing old survives.
+
+### P1 · Podman
+
+Nothing here has been tried against Podman. What has to be measured first:
+
+- **Rootful:** there is no `DOCKER-USER`, so this needs another hook. Which chains its
+  network backend creates, whether they are iptables or native nftables, and what survives
+  `ufw reload` and a boot.
+- **Rootless:** expected to behave like rootless Docker, a userspace listener on `INPUT`
+  that plain ufw already governs. If so the job is to name it in `status`, not wire it.
+- **Both engines on one host.**
+
+If rootful Podman is native nftables, it may share a second implementation with Docker's
+nftables backend; see [FUTURE.md](FUTURE.md), H2.
 
 ---
 
