@@ -8,7 +8,7 @@ The commands you run after `install`, and what each one is actually for.
 the two, `install` is the one that rewrites your firewall. It now previews too:
 
 ```bash
-sudo ufw-docker install --dry-run
+sudo ufw-containers install --dry-run
 ```
 
 It prints the Docker subnets it found, the **exact** stanza it would append to
@@ -65,7 +65,7 @@ strictly stronger.
 one:
 
 ```bash
-sudo ufw-docker status --rules
+sudo ufw-containers status --rules
 ```
 
 ```
@@ -95,7 +95,7 @@ Anything richer meant scraping coloured prose, which changed wording several tim
 single day.
 
 ```bash
-ufw-docker status --json
+ufw-containers status --json
 ```
 
 ```json
@@ -119,10 +119,10 @@ rather than matching on a sentence:
 
 ```bash
 # everything currently wrong, by name
-ufw-docker status --json | jq -r '.checks[] | select(.level=="bad") | "\(.key): \(.message)"'
+ufw-containers status --json | jq -r '.checks[] | select(.level=="bad") | "\(.key): \(.message)"'
 
 # the two that mean "filtering silently is not happening"
-ufw-docker status --json | jq -e '.supported and (.checks[]|select(.key=="wired-v4").level=="ok")'
+ufw-containers status --json | jq -e '.supported and (.checks[]|select(.key=="wired-v4").level=="ok")'
 ```
 
 `level` is one of `ok`, `warn`, `bad`, `info`. **`bad` is what sets the exit code**;
@@ -159,14 +159,14 @@ colour is added at render time — which is what makes them safe to put in JSON.
 ## Which version wired this host
 
 ```bash
-ufw-docker --version
+ufw-containers --version
 ```
 
 The stanza carries the version that wrote it, so `status` can compare the two and warn
 when the binary has moved on:
 
 ```
-wired by ufw-docker 0.9.0, but this binary is 0.10.0 — re-run install
+wired by ufw-containers 0.9.0, but this binary is 0.10.0 — re-run install
 ```
 
 That is the case that matters. A stanza written by an older version, under a newer
@@ -178,7 +178,7 @@ records it.
 Every state-changing run logs one line to syslog. See [Logging](logging.md#the-audit-trail).
 
 ```bash
-sudo journalctl -t ufw-docker
+sudo journalctl -t ufw-containers
 ```
 
 ## Backups
@@ -192,7 +192,7 @@ a firewall change is a bad moment to also destroy the record of it. To clear the
 too:
 
 ```bash
-sudo ufw-docker remove --force --include-backups
+sudo ufw-containers remove --force --include-backups
 ```
 
 **It still keeps one** — the backup that run itself took, immediately before stripping
@@ -211,7 +211,7 @@ safe. Do it after:
 |---|---|
 | creating or removing a Docker network | subnets are frozen at install time; `status` flags the drift |
 | `ufw logging on` / `ufw logging off` | our logging is baked into the stanza |
-| upgrading `ufw-docker` itself | so the stanza matches the binary |
+| upgrading `ufw-containers` itself | so the stanza matches the binary |
 
 `status` reports all three, so the honest answer to "when" is: whenever `status` tells
 you to.
@@ -219,9 +219,9 @@ you to.
 ## Updating to a new version
 
 ```bash
-curl -fsSL https://github.com/archous-networks/ufw-docker/releases/latest/download/ufw-docker \
-  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
-sudo ufw-docker install        # <- not optional
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/download/ufw-containers \
+  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
+sudo ufw-containers install        # <- not optional
 ```
 
 `install` refreshes all three pieces of installed state — the stanza, `before.init` if
@@ -233,7 +233,7 @@ exactly as the previous version wired it, while `--version` reports the new one.
 why the stanza records the version that wrote it, and why `status` says:
 
 ```
-wired by ufw-docker 0.9.0, but this binary is 1.0.0 — re-run install
+wired by ufw-containers 0.9.0, but this binary is 1.0.0 — re-run install
 ```
 
 The gap between the two commands is safe. The old stanza keeps filtering the whole time;
@@ -241,6 +241,38 @@ nothing is torn down until `install` succeeds, and it rolls back if the result i
 unhealthy.
 
 Verify the download first — see [releases.md](releases.md).
+
+## Upgrading from `ufw-docker` (1.x)
+
+Until 2.0.0 this tool was called `ufw-docker`. Get the new file and run `install` as usual:
+
+```bash
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/download/ufw-containers \
+  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
+sudo ufw-containers install --dry-run     # lists what it found under the old name
+sudo ufw-containers install
+```
+
+Your ufw rules are not touched. `install` moves the rest:
+
+| 1.x | 2.0.0 |
+|---|---|
+| `/usr/local/sbin/ufw-docker` | `/usr/local/sbin/ufw-containers`. The old path becomes a signpost that names the new command and **exits 1**, so a cron job still calling it gets noticed |
+| `# BEGIN DOCKER-UFW` in `after.rules`, `after6.rules` | `# BEGIN UFW-CONTAINERS` |
+| chain `ufw-docker-logging-deny` | `ufw-containers-logging-deny` |
+| `ufw-docker-selfheal.service` | `ufw-containers-selfheal.service` |
+| log prefix `[UFW DOCKER BLOCK]` | `[UFW CONTAINER BLOCK]` |
+| syslog tags `ufw-docker`, `ufw-docker-selfheal` | `ufw-containers`, `ufw-containers-selfheal` |
+| `/var/log/ufw-docker-selfheal.log` | `/var/log/ufw-containers-selfheal.log`; the old log stays |
+
+**Update by hand** anything of your own that uses the last three rows: alerts, log filters,
+cron jobs, config management. Old backups keep their names, and `remove` still finds them.
+
+If `/usr/local/sbin/ufw-docker` is the [other project](../README.md#not-the-same-project-as-chaifengufw-docker)
+of that name, it is recognised and left alone.
+
+**Going back to 1.x:** run `sudo ufw-containers remove --force` first. 1.x does not know the
+new names and would add a second stanza beside the first.
 
 ## Changing the iptables backend
 
@@ -255,11 +287,11 @@ It is not hypothetical: this is exactly what made the project's iptables-legacy 
 fail for days while the stanza it was writing was correct the whole time.
 
 ```bash
-sudo ufw-docker remove --force                              # 1. unwind our stanza
+sudo ufw-containers remove --force                              # 1. unwind our stanza
 sudo update-alternatives --set iptables  /usr/sbin/iptables-legacy
 sudo update-alternatives --set ip6tables /usr/sbin/ip6tables-legacy
 sudo reboot                                                 # 2. the guaranteed-clean step
-sudo ufw-docker install                                     # 3. rewire
+sudo ufw-containers install                                     # 3. rewire
 ```
 
 **Step 2 is the one people skip.** `remove` unwinds *our* stanza, but Docker's own
@@ -280,13 +312,13 @@ exactly when you have just unwound the firewall. The preview says so:
 
 ```
 WOULD LEAVE:
-  - /usr/local/sbin/ufw-docker itself  ('rescue' stays available; --purge --force to delete it)
+  - /usr/local/sbin/ufw-containers itself  ('rescue' stays available; --purge --force to delete it)
 ```
 
 To remove it too:
 
 ```bash
-sudo ufw-docker remove --force --purge
+sudo ufw-containers remove --force --purge
 ```
 
 `--purge` requires `--force`, and is orthogonal to `--include-backups` so the two

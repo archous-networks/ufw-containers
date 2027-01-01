@@ -40,7 +40,7 @@ DOCKER-USER
  ├─ -m conntrack ESTABLISHED    → RETURN      replies to permitted traffic
  ├─ -d <subnet> → ufw-user-forward            `ufw route allow …`  (more specific verb)
  ├─ -d <subnet> → ufw-user-input              `ufw allow …`        (what people type)
- └─ -d <subnet> → ufw-docker-logging-deny     log, then drop
+ └─ -d <subnet> → ufw-containers-logging-deny     log, then drop
 ```
 
 Everything after the first two lines only applies to traffic heading **into** a container
@@ -69,7 +69,7 @@ not being where ufw says they are.
 `--unsupported --force` overrides it, and the fact is baked into the stanza so every
 later `status` says so.
 
-→ [supported.md](supported.md), and `ufw-docker platforms`
+→ [supported.md](supported.md), and `ufw-containers platforms`
 
 ## Where each piece lives
 
@@ -77,9 +77,9 @@ later `status` says so.
 |---|---|---|
 | the stanza | `/etc/ufw/after.rules`, `/etc/ufw/after6.rules` | [after-rules.md](after-rules.md) |
 | the reload hook | `/etc/ufw/before.init` | [before-init.md](before-init.md) |
-| boot repair | `ufw-docker-selfheal.service` | [self-heal.md](self-heal.md) |
-| break-glass | `ufw-docker rescue` | [rescue.md](rescue.md) |
-| drop logging | `ufw-docker-logging-deny` chain | [logging.md](logging.md) |
+| boot repair | `ufw-containers-selfheal.service` | [self-heal.md](self-heal.md) |
+| break-glass | `ufw-containers rescue` | [rescue.md](rescue.md) |
+| drop logging | `ufw-containers-logging-deny` chain | [logging.md](logging.md) |
 
 ## Why ufw-user-input and not ufw-user-forward alone
 
@@ -98,7 +98,7 @@ Measured on a real reboot:
 ```
 [ 3.66s]  ufw.service finished
 [ 8.12s]  docker.service started
-[28.16s]  ufw-docker-selfheal finished  → "ufw healthy at boot"
+[28.16s]  ufw-containers-selfheal finished  → "ufw healthy at boot"
 ```
 
 ufw runs **before** Docker. So `DOCKER-USER` does not exist when `after.rules` is applied —

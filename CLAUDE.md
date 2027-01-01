@@ -1,9 +1,9 @@
-# ufw-docker — working notes
+# ufw-containers — working notes
 
 Makes plain `ufw allow` / `ufw deny` govern Docker-published ports, by wiring ufw's own
 rule chains into Docker's `DOCKER-USER` hook.
 
-**Everything ships in one file: `ufw-docker`.** Tests, docs and CI are repo-only.
+**Everything ships in one file: `ufw-containers`.** Tests, docs and CI are repo-only.
 
 ## Where to look, and when
 
@@ -16,7 +16,7 @@ rule chains into Docker's `DOCKER-USER` hook.
 | `ufw reload` breaking, chain-deletion errors | [docs/before-init.md](docs/before-init.md) |
 | boot behaviour, the systemd unit | [docs/self-heal.md](docs/self-heal.md) |
 | `rescue`, SSH handling, nft fallback | [docs/rescue.md](docs/rescue.md) |
-| log output, `[UFW DOCKER BLOCK]`, the syslog audit trail | [docs/logging.md](docs/logging.md) |
+| log output, `[UFW CONTAINER BLOCK]`, the syslog audit trail | [docs/logging.md](docs/logging.md) |
 | `--dry-run`, `status --rules`, versioning, backups | [docs/operations.md](docs/operations.md) |
 | host vs container rule scope | [docs/scoping.md](docs/scoping.md) |
 | targeting a single container | [docs/per-container.md](docs/per-container.md) |
@@ -52,7 +52,7 @@ rule chains into Docker's `DOCKER-USER` hook.
    answer the same question, one of them is already wrong.
 7. **A check that cannot fail is not a check.** Every gate here has been run against a
    deliberately broken input to prove it fires — `invariant-selftest.sh`,
-   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
+   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
 ## Tests run in GitHub Actions only
@@ -65,14 +65,14 @@ ring buffer). Push and read the CI result instead. Safe locally: the pure checks
 firewall: `tests/lint-*.sh` and the `*-selftest.sh` scripts.
 
 Upgrading the installed tool on the maintenance host is a live-firewall change, not a test:
-`install --dry-run`, back up `/usr/local/sbin/ufw-docker`, install the binary, `install`, then
+`install --dry-run`, back up the installed binary (`/usr/local/sbin/ufw-docker` on a 1.x host), install the binary, `install`, then
 diff `iptables-save`/`ip6tables-save` before and after, and probe from a network namespace.
 
 ## Working on a live host
 
 This mutates a real firewall on a machine you are probably SSH'd into.
 
-- `sudo ufw-docker rescue` is the way back. `rescue --open` if that fails.
+- `sudo ufw-containers rescue` is the way back. `rescue --open` if that fails.
 - **Never run firewall commands while the test suite is running.** This produced a
   convincing fictitious bug — a "reproducible 3/3" failure that was the suite's teardown
   stripping config mid-check. `tests/run.sh` takes a lock; respect it.
@@ -104,6 +104,7 @@ installed.
 
 | | |
 |---|---|
+| **this tool was `ufw-docker` until 2.0.0** | and hosts wired by 1.x still carry that name. Code that FINDS our work must match both names; code that WRITES uses only the new one. `chaifeng/ufw-docker` is a different project that installs to the same old path, so ours is recognised by content, never by file name |
 | ufw file order | `before.rules` → `after.rules` → `user.rules` (`ufw-init-functions:288/303/343`) |
 | boot order | ufw at ~3.7s, docker at ~8.1s — ufw first; Docker adopts a populated `DOCKER-USER` |
 | Docker daemon restart | `DOCKER-USER` preserved; 100 samples at 0.5s across a restart, never empty — and now known to be by design, see the `setupUserChain()` row below |
@@ -124,7 +125,7 @@ installed.
 | `ufw allow in on <iface>` | writes `-A ufw-user-input -i wg0 -j ACCEPT` — **no `--dport` at all**. Matching SSH rules on `--dport` alone reads such a host as "no SSH rule"; `rescue` then opened port 22 to the world. Measured |
 | systemd's socket property is `Listen` | `systemctl show ssh.socket -p ListenStream` prints **nothing and exits 0** on systemd 257 (`Listen=[::]:22 (Stream)` is the real form), so socket-activation detection silently found nothing there (older releases are believed to print `ListenStream=`; both are accepted). And an **inactive** `ssh.socket` still reports its port: Debian ships one saying 22. Believe only an active socket |
 | a global set inside `$(...)` | is lost: the function ran in a subshell. `SSH_PORTS="$(detect_ssh_ports)"` threw away `SSH_SRC`, so rescue's "this is a GUESS" warning could never fire. Call such functions plainly |
-| self-heal's syslog tag | `ufw-docker-selfheal`, **not** `ufw-docker`. Grepping the latter returns "No entries" and hides the evidence |
+| self-heal's syslog tag | `ufw-containers-selfheal`, **not** `ufw-containers`. Grepping the latter returns "No entries" and hides the evidence |
 | `SELFHEAL_DELAY` (20s) | load-bearing, and now validated: a chain emptied at boot was caught exactly 20s later. Checking immediately would find everything fine every time, and the unit would be useless without ever looking broken |
 | cold boot | verified by observation, not declaration: wiring survives, the unit runs in the boot environment, leaves a healthy firewall alone, **and repairs a broken one**. Per push as an init boot (`tests/leg-coldboot.sh`); on real hardware, still manual (`tests/cold-boot-check.sh`) |
 | `ufw`'s shebang | `#! /usr/bin/python3` — so the interpreter that can import `ufw.common` is guaranteed wherever ufw runs. That is what makes deriving ufw's paths safe (D5) |
@@ -142,14 +143,15 @@ installed.
 | `AddReturnRule` is gone on moby master | which is *why* Docker 29 creates the chain empty — the row below was the symptom, this is the cause |
 | a `status` check can be green about a **dead repair path** | the self-heal unit pointing at a binary that is not there printed every check green, including "DOCKER-USER is reached from FORWARD", while the unit failed at every boot and left the chain at 0 jumps. Found by restarting a leg's init. `status` now checks the unit's `ExecStart` target exists and that it is enabled |
 | netfilter `LOG` in a non-initial netns | **silently discarded** unless `net.netfilter.nf_log_all_netns=1`. The rule fires, the packet drops, no line appears — indistinguishable from broken logging. A GLOBAL sysctl: it is absent from the container's own `/proc/sys`, so it cannot be set from inside even with `--privileged` |
-| the kernel ring buffer is not namespaced | a leg's `journalctl -k` reads the HOST's dmesg. The drop-logging test used to grep the `[UFW DOCKER BLOCK]` prefix alone and would have passed on the host's lines; it now requires its own packet (`SRC=10.97.0.2 … DPT=19089`) |
+| the kernel ring buffer is not namespaced | a leg's `journalctl -k` reads the HOST's dmesg. The drop-logging test used to grep the `[UFW CONTAINER BLOCK]` prefix alone and would have passed on the host's lines; it now requires its own packet (`SRC=10.97.0.2 … DPT=19089`) |
 | `--tmpfs /tmp` is **noexec** | so a `PATH` stub placed under `/tmp` is found by `command -v` and silently NOT executed — the real binary runs instead. Four tests failed with nothing pointing at a filesystem. Mount it `exec` |
 | iptables 1.8.2 (Debian 10) prints `-p 6` | not `-p tcp`. Anything that matches rule TEXT by protocol name reads an old host as having no such rule. `rescue`'s SSH replay handles it; new matchers must |
 | bats by release | debian:10 → **0.4.0** (the original bats: no `setup_file`/`teardown_file`, and it does not error, it simply never calls them) · debian:11 and ubuntu:22.04 → 1.2.1 · debian:12 → 1.8.2 · ubuntu:24.04 → 1.10.0. The leg images pin one bats-core so a red leg means the DISTRO differs, not the harness |
 | **counting jumps inside `DOCKER-USER` proves nothing** | the chain can be byte-perfect and never entered. `FORWARD -j DOCKER-USER` is what makes it reachable, Docker creates it, and `"iptables": false` in daemon.json means it never exists. Checked by the preflight, by `status` and by self-heal now; nothing checked it before |
 | ufw's default policy and containers | ufw keeps the default on the BUILT-IN chain, and our jump enters `ufw-user-input` directly — so `ufw default allow incoming` does NOT extend to containers. Installing on such a host takes every published port from open to closed |
 | `subnets()` must be driver-filtered | a macvlan/ipvlan network sits on a REAL LAN and never traverses `DOCKER-USER`. Sweeping its subnet in would exempt that LAN from forward filtering in one direction and default-deny it in the other. Allowlist `bridge`; report the rest |
-| `cmd && false \|\| true` in a test | **always succeeds.** cmd true → `false` runs → `\|\| true` swallows it; cmd false → `\|\| true`. Four assertions here were vacuous in both directions. Write `! cmd` |
+| `cmd && false \|\| true` in a test | **always succeeds.** cmd true → `false` runs → `\|\| true` swallows it; cmd false → `\|\| true`. Four assertions here were vacuous in both directions. `! cmd` is right only as a test's LAST line: errexit ignores it anywhere else, so it checks nothing there. Use the suite's `absent cmd` |
+| 1.x run from anywhere but `/usr/local/sbin/ufw-docker` | `install` wires the host correctly and still exits 1: its own `status` sees the self-heal unit calling a file that is not there. Upgrade tests must plant it at that path (`plant_old_binary`) |
 | **Docker 29 creates `DOCKER-USER` EMPTY** | no `-A DOCKER-USER -j RETURN`, which every earlier version added. Measured on 29.1.3. Semantically identical — an empty chain falls through — but anything comparing the chain's TEXT to "a single RETURN" is comparing against a stock that no longer exists. `rescue` still writes the RETURN, which is harmless and self-documenting; the suite's restore replays the snapshot verbatim rather than assuming either shape |
 | Docker 29 uses the containerd image store | `docker info` says `overlayfs`, not `overlay2`, and images live under `/var/lib/containerd`. A nested daemon needs a volume there too or every `docker run` exits 125 — with an error that names a mount, not a storage driver |
 | Docker 18.09 on a cgroup v2 host | **cannot start at all**: `Error starting daemon: Devices cgroup isn't mounted`. cgroup v2 support arrived in Docker 20.10, so Debian 10's own `docker.io` is unusable on any current kernel and the Debian 10 leg uses docker-ce from Docker's own buster repo |
@@ -158,7 +160,7 @@ installed.
 | rootless Docker by distro | Debian 11/12 `docker.io` ships `/usr/share/docker.io/contrib/dockerd-rootless.sh`; **Ubuntu's `docker.io` 29.x ships neither it nor `docker-ce-rootless-extras`**, and a direct `rootlesskit` invocation gets a daemon that **panics in its own `Shutdown` path** during `NewDaemon` — a nil deref that hides the real init failure. A9 is covered on Debian legs only, and the skip says so loudly |
 | a rootless daemon's socket exists before it is ready | rootlesskit creates `$XDG_RUNTIME_DIR/docker.sock` before dockerd finishes init, and it survives dockerd dying. `test -S` passed against a daemon that had already panicked and the phase reported `rootless daemon up:` with an EMPTY version. Poll `docker version --format {{.Server.Version}}` |
 | `iptables-save` prints packet counters | in every `:CHAIN POLICY [pkts:bytes]` line, so "did the rule set change?" is false after any traffic. Normalise with `sed 's/\[[0-9]*:[0-9]*\]/[0:0]/'`. Comparing them made a load test fail on three legs and pass on seven — flaky, which reads as infrastructure rather than as the bug it was meant to find |
-| **`cmd \| grep -q` under `set -o pipefail`** | wrong in **two** independent ways, and the leg phases hit both. (1) `grep -q` exits on the first match, the producer writes into a closed pipe, takes **SIGPIPE and exits 141**, and pipefail makes that the pipeline's status — so a MATCH reports failure. (2) pipefail also propagates the **producer's own** exit status, and `ufw-docker status` returns 1 whenever any check is red — so "does it mention X" came back false for an unrelated reason. Both inverted real results: `status` printed `IPv4 wired` in plain sight while the check looking for it declared the host unwired. Capture the output, discard the status, match with `case` |
+| **`cmd \| grep -q` under `set -o pipefail`** | wrong in **two** independent ways, and the leg phases hit both. (1) `grep -q` exits on the first match, the producer writes into a closed pipe, takes **SIGPIPE and exits 141**, and pipefail makes that the pipeline's status — so a MATCH reports failure. (2) pipefail also propagates the **producer's own** exit status, and `ufw-containers status` returns 1 whenever any check is red — so "does it mention X" came back false for an unrelated reason. Both inverted real results: `status` printed `IPv4 wired` in plain sight while the check looking for it declared the host unwired. Capture the output, discard the status, match with `case` |
 | `curl -w '%{http_code}' \|\| echo 000` | emits **`000000`** on a refused connection — curl's `-w` already prints `000` *and* exits non-zero, so the fallback double-prints and every BLOCKED result compares unequal to `000`. It made a correctly-blocked port read as reachable. Use `\|\| true` |
 | `grep -c` | PRINTS `0` and EXITS 1 on no match. `x=$(... | grep -c y) || true`, never `|| printf 0` — that emits `0\n0` and breaks every arithmetic test downstream. Bitten **three** times: the survey, the preflight, and the leg runner's rule counts. Prefer `awk '/re/{n++} END{print n+0}'`, which has one exit status and one line of output |
 | **a container image has no kernel in it** | `docker run --rm debian:10 uname -r` prints the HOST's kernel and `/boot` is empty. So the distro matrix varies userspace — iptables 1.8.2→1.8.11, ufw, systemd, the distro's own Docker — and **cannot** vary the kernel: all twelve legs share the runner's. The VM legs (`tests/vm-leg.sh`) are what vary it, for Debian. The resulting pairing is old userspace on a NEW kernel, which Linux's don't-break-userspace rule makes the forgiving direction; the risky one (new userspace, old kernel — Docker CE's repo on an old distro) is a real deployment shape these legs do not build |
@@ -166,9 +168,9 @@ installed.
 | **`IFS=$'\t' read` COLLAPSES empty fields** | tab is an IFS *whitespace* character, so bash treats runs of tabs as one delimiter and every column after an empty field shifts left. A TSV row with an empty column silently printed its notes where its status belonged. `awk -F'\t'` does not collapse; use it for anything field-positional |
 | the status table's cells are **text**, deliberately | not an availability problem — one GitHub-native workflow badge sits at the top of the README. A badge carries ONE BIT, and one bit is exactly what failed: two consecutive green runs with the rootless phase skipped on all ten legs. `rootless=7` vs `rootless=SKIPPED` is the distinction, and no tick expresses it; nor can a tick carry the kernel column. Also: README images are proxied and **cached** by camo, so a badge can show a stale state, and text diffs — `git log -p -- README.md` is a record of when a leg started failing |
 | the free GitHub runners have `/dev/kvm` | standard runners are free and unmetered on public repos **and** expose KVM (measured 2026-10-23, not promised by GitHub). So eight VM legs boot each Debian release's own kernel on every push, in roughly 7 to 17 minutes each. `vm-leg.sh` refuses without KVM: silent emulation would look like a hang |
-| `kcov` traces bash through bats' subshells | verified: `kcov --include-pattern=ufw-docker --bash-dont-parse-binary-dir out/ bats t.bats` attributes lines in the tool, not the test file. Reports `percent_covered`, `covered_lines`, `total_lines` as JSON. Coverage here is **advisory, never gating** — the hardest lines to cover are `rescue` and the preflight refusals, and a threshold pushes those toward tests that execute a line without asserting on it |
+| `kcov` traces bash through bats' subshells | verified: `kcov --include-pattern=ufw-containers --bash-dont-parse-binary-dir out/ bats t.bats` attributes lines in the tool, not the test file. Reports `percent_covered`, `covered_lines`, `total_lines` as JSON. Coverage here is **advisory, never gating** — the hardest lines to cover are `rescue` and the preflight refusals, and a threshold pushes those toward tests that execute a line without asserting on it |
 | there are **two** IPv6 switches, and they fail differently | Docker's (`"ipv6": true, "ip6tables": true`) decides whether our v6 stanza is ever *consulted*; ufw's (`IPV6=no` in `/etc/default/ufw`) decides whether ufw *loads after6.rules at all*. The tool keyed everything off `subnets 6` and never read ufw's, so an `IPV6=no` host got the symptom ("IPv6 is NOT wired") with no cause — and the obvious response, re-running `install`, cannot possibly help. An unreadable `/etc/default/ufw` is treated as ENABLED, because the failure that must never happen is a false all-clear about v6 |
-| upgrading over an existing stanza was **never tested** | every test started from a clean host — the one state no production box is in after its first install. `strip_stanza` deletes by MARKER, so a half-working upgrade leaves two stanzas or an orphaned old rule, and `install` prints success either way. The real-previous-revision test takes `git log -- ufw-docker \| sed -n 2p` rather than a pinned SHA, and needs `fetch-depth: 0` — a shallow clone has no previous revision and the test skips **silently**, which is the untested-but-green shape again |
+| upgrading over an existing stanza was **never tested** | every test started from a clean host — the one state no production box is in after its first install. `strip_stanza` deletes by MARKER, so a half-working upgrade leaves two stanzas or an orphaned old rule, and `install` prints success either way. The real-previous-revision test takes its file from `tests/prev-revision.sh prev` rather than a pinned SHA, and needs `fetch-depth: 0` — a shallow clone has no previous revision and the test skips **silently**, which is the untested-but-green shape again |
 | **kcov cannot trace across `sudo`** | it follows children by ptrace, and sudo's setuid exec breaks the trace. Measured: the same one-line bats file reports **931 lines / 4.40%** calling the tool directly and **0 lines / 0.00%** calling it through `sudo`. This suite uses `sudo` 248 times, so coverage of this project is structurally zero with a real sudo in the way — and the first run published that `0.00% (0 of 0)` as a green **pass**. `tests/coverage-shim/sudo` execs directly (the job is already root) and restores it to 931 lines; it is on PATH for the coverage job only. **Zero executable lines is not zero coverage, it is no measurement** — report it as a skip |
 | a GitHub artifact name may not contain `:` | and every distro base has one (`debian:12`). All ten legs ran their full suite and all three phases green, then failed on the upload step — and because they uploaded nothing, the README table published with its entire distro section absent while looking perfectly healthy. GH expressions have no string-replace, so build the slug in a step and pass it via `$GITHUB_ENV`. The table now refuses per GROUP, not just on an empty collection |
 | the two `say()` implementations differ | `container-leg.sh` prints `\033[1m== %s\033[0m`; `leg-rootless.sh` and friends print `-- %s`. A parser written against one silently matches nothing from the other, which is how every leg row lost its phase counts. Strip ANSI first and accept both markers. **The cosmetic fix made it worse**: suppressing "load=none" noise on the native job (which genuinely has no phases) also suppressed the evidence that detection was broken on the legs, which do |

@@ -24,7 +24,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 # shellcheck disable=SC1090
-source <(sed -n '/^unsupported_firewall_backend() {/,/^}/p' "$REPO/ufw-docker")
+source <(sed -n '/^unsupported_firewall_backend() {/,/^}/p' "$REPO/ufw-containers")
 
 fail=0
 check() {   # $1 = name, $2 = what docker info reports, $3 = expect ok|refuse

@@ -17,7 +17,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 
 # shellcheck disable=SC1090
-source <(sed -n '/^ufw_ipv6_enabled() {/,/^}/p' "$REPO/ufw-docker")
+source <(sed -n '/^ufw_ipv6_enabled() {/,/^}/p' "$REPO/ufw-containers")
 
 TMP="$(mktemp -d)"
 trap 'rm -rf "$TMP"' EXIT

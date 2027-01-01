@@ -5,7 +5,7 @@
 The README used to say:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/.../main/ufw-docker | sudo install ...
+curl -fsSL https://raw.githubusercontent.com/.../main/ufw-containers | sudo install ...
 ```
 
 That fetches **whatever commit happens to be at the tip of `main` at that instant**. If
@@ -17,12 +17,12 @@ A release is a fixed set of bytes that cannot change under you.
 
 ```bash
 # latest release — moves forward when we publish, never mid-push
-curl -fsSL https://github.com/archous-networks/ufw-docker/releases/latest/download/ufw-docker \
-  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/download/ufw-containers \
+  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
 
 # a pinned version — these bytes, permanently
-curl -fsSL https://github.com/archous-networks/ufw-docker/releases/download/v1.0.2/ufw-docker \
-  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/download/v2.0.0/ufw-containers \
+  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
 ```
 
 > **Dev branches solve the developer's problem. Releases solve the user's.** The question
@@ -33,12 +33,12 @@ curl -fsSL https://github.com/archous-networks/ufw-docker/releases/download/v1.0
 
 ```bash
 cd "$(mktemp -d)"
-base=https://github.com/archous-networks/ufw-docker/releases/latest/download
-curl -fsSLO $base/ufw-docker
+base=https://github.com/archous-networks/ufw-containers/releases/latest/download
+curl -fsSLO $base/ufw-containers
 curl -fsSLO $base/SHA256SUMS
-sha256sum -c SHA256SUMS        # must print: ufw-docker: OK
-less ufw-docker
-sudo install -m 0755 ufw-docker /usr/local/sbin/ufw-docker
+sha256sum -c --ignore-missing SHA256SUMS        # must print: ufw-containers: OK
+less ufw-containers
+sudo install -m 0755 ufw-containers /usr/local/sbin/ufw-containers
 ```
 
 **What a checksum does and does not buy you.** It proves the bytes you fetched are the
@@ -75,7 +75,7 @@ Shipping `v1.0.0` containing `0.9.0` makes that report lie in both directions.
 ## Cutting a release
 
 ```bash
-# 1. VERSION in ufw-docker is the version you are about to tag
+# 1. VERSION in ufw-containers is the version you are about to tag
 tests/lint-version.sh vX.Y.Z
 
 # 2. tag it
@@ -83,7 +83,7 @@ git tag -a vX.Y.Z -m 'vX.Y.Z'
 git push origin vX.Y.Z
 ```
 
-The workflow runs the full matrix, then publishes `ufw-docker` and `SHA256SUMS`. If any
+The workflow runs the full matrix, then publishes `ufw-containers` and `SHA256SUMS`. If any
 leg fails, the tag exists but **no artifact does** — which is the correct outcome, and
 visible rather than silent.
 
@@ -91,6 +91,10 @@ visible rather than silent.
 release step itself failed after a green matrix. **Start it from the tag, not from
 `main`** (`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`): the gates test the
 ref the run starts from, and the publish job refuses if that is not the tag.
+
+Each release also carries the same file as `ufw-docker`, its name before 2.0.0, so that
+older install links keep working. Use `sha256sum -c --ignore-missing SHA256SUMS`, since
+you will normally have downloaded only one of the two.
 
 ## Upgrading an installed host
 

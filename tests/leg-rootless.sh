@@ -11,7 +11,7 @@
 #                      on INPUT, so ORDINARY ufw rules govern it. Measured:
 #                      zero rules in iptables-save mention the port, and
 #                      `ufw deny <port>` blocks it outright.
-#   NOT mentioned   -- true, and that was the real defect. `ufw-docker
+#   NOT mentioned   -- true, and that was the real defect. `ufw-containers
 #                      containers` printed an EMPTY table on a host with a
 #                      rootless container publishing a port, and `status` said
 #                      nothing. An operator auditing exposure with this tool
@@ -47,7 +47,7 @@ skip() {
 #      closed pipe, takes SIGPIPE and exits 141 -- which pipefail makes the
 #      status of the whole pipeline. So a MATCH reports failure. Measured: 141.
 #
-#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-docker
+#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-containers
 #      status` returns 1 whenever any check is red, so "does its output mention
 #      X" came back false purely because something unrelated was wrong.
 #
@@ -82,10 +82,10 @@ trap cleanup EXIT
 # below would fail for a reason that has nothing to do with rootless.
 say "precondition: the tool is installed"
 # Ask `status` rather than grepping after.rules: the marker is
-# `BEGIN DOCKER-UFW`, and the first version of this check spelled it backwards.
-says 'IPv4 wired' dexec /usr/local/sbin/ufw-docker status \
+# `BEGIN UFW-CONTAINERS`, and the first version of this check spelled it backwards.
+says 'IPv4 wired' dexec /usr/local/sbin/ufw-containers status \
     || { echo "FAIL  the tool is not installed and wired — status returns early and reports nothing. Not a pass."
-         dexec /usr/local/sbin/ufw-docker status 2>&1 | tail -20; exit 1; }
+         dexec /usr/local/sbin/ufw-containers status 2>&1 | tail -20; exit 1; }
 
 dexec sh -c 'apt-get update -qq >/dev/null 2>&1; DEBIAN_FRONTEND=noninteractive apt-get install -y -qq rootlesskit slirp4netns uidmap dbus-user-session >/dev/null 2>&1' || true
 if ! dexec sh -c 'command -v rootlesskit >/dev/null && command -v slirp4netns >/dev/null'; then
@@ -240,7 +240,7 @@ if [ "$(code)" = 000 ]; then
 else
     fail "the rootless port was reachable despite ufw default-deny — the default-policy claim is wrong"
     # Say enough to tell a wrong claim from a wrong fixture. Measured on a
-    # clean leg this is 000 both with and without ufw-docker installed, so a
+    # clean leg this is 000 both with and without ufw-containers installed, so a
     # 200 here means something about THIS host differs, and these four lines
     # are what distinguishes the cases.
     dexec sh -c 'ufw status verbose | head -5' || true
@@ -258,11 +258,11 @@ sleep 1
 dexec sh -c "ufw delete allow $PORT/tcp" >/dev/null 2>&1
 sleep 1
 
-says 'rootless Docker daemon' dexec /usr/local/sbin/ufw-docker status \
+says 'rootless Docker daemon' dexec /usr/local/sbin/ufw-containers status \
     && pass "status NAMES the rootless daemon" \
     || fail "status is silent about a rootless daemon — the A9 defect"
 
-says 'rootless Docker daemon' dexec /usr/local/sbin/ufw-docker containers \
+says 'rootless Docker daemon' dexec /usr/local/sbin/ufw-containers containers \
     && pass "containers says its table does not cover the rootless daemon" \
     || fail "containers printed its table with no mention of the rootless daemon"
 

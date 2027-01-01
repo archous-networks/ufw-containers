@@ -13,7 +13,7 @@
 # The container gets its OWN network namespace, and netfilter rules are
 # per-namespace. The suite inside enables ufw, flushes chains and restarts a
 # Docker daemon -- all of it confined to that namespace. That is why this
-# script, unlike tests/run.sh, needs no /etc/ufw-docker-tests-allowed marker
+# script, unlike tests/run.sh, needs no /etc/ufw-containers-tests-allowed marker
 # on the host: there is nothing of the host's to disrupt.
 #
 # `--privileged` is still a loaded gun in general. It is required here because
@@ -27,8 +27,8 @@ case "$BACKEND" in nft|legacy) ;; *) echo "backend must be nft or legacy" >&2; e
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 SLUG="$(printf '%s' "$BASE" | tr ':/.' '---')-$BACKEND"
-IMAGE="ufw-docker-leg:$SLUG"
-NAME="ufw-docker-leg-$SLUG"
+IMAGE="ufw-containers-leg:$SLUG"
+NAME="ufw-containers-leg-$SLUG"
 KEEP="${KEEP_CONTAINER:-0}"
 
 say() { printf '\n\033[1m== %s\033[0m\n' "$*"; }
@@ -62,7 +62,7 @@ cleanup() {
 # In CI each leg gets its own runner, so this never engages there. It is for
 # a developer running several by hand, which is exactly when it would be
 # missed.
-LOCK=/var/lock/ufw-docker-leg
+LOCK=/var/lock/ufw-containers-leg
 if ! mkdir "$LOCK" 2>/dev/null; then
     echo "another container leg holds $LOCK -- wait for it, or remove the directory if it is stale" >&2
     exit 1
@@ -77,7 +77,7 @@ SUDO=""; [ "$(id -u)" -eq 0 ] || SUDO=sudo
 # ── THE KERNEL DROPS OUR LOG LINES UNLESS TOLD NOT TO ──────────────────────
 # `net.netfilter.nf_log_all_netns` defaults to 0, which means netfilter LOG
 # calls are written to the kernel ring buffer ONLY from the initial network
-# namespace. The stanza's `[UFW DOCKER BLOCK]` rule therefore fires, the
+# namespace. The stanza's `[UFW CONTAINER BLOCK]` rule therefore fires, the
 # packet is dropped correctly, and nothing is ever logged -- so the one test
 # that proves blocked traffic is visible fails in here for a reason that has
 # nothing to do with this tool.
@@ -228,12 +228,12 @@ say "copy the working tree in"
 # -i, because `docker exec` without it gives the command NO stdin and tar
 # reads an empty stream -- which fails as "does not look like a tar archive",
 # a message that sends you looking at the tar invocation instead.
-# Extract into a directory we make first. `tar --one-top-level=ufw-docker`
-# looks neater and fails here with "ufw-docker: Cannot open: File exists",
+# Extract into a directory we make first. `tar --one-top-level=ufw-containers`
+# looks neater and fails here with "ufw-containers: Cannot open: File exists",
 # because the archive's own top level contains a FILE of that name -- the
 # tool itself.
 git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - \
-    | docker exec -i "$NAME" sh -c 'mkdir -p /root/ufw-docker && tar -C /root/ufw-docker -xf -' || exit 1
+    | docker exec -i "$NAME" sh -c 'mkdir -p /root/ufw-containers && tar -C /root/ufw-containers -xf -' || exit 1
 
 # The tar above carries TRACKED FILES ONLY -- deliberately, so a leg gets a
 # clean checkout rather than the maintainer's working tree. The cost is that
@@ -245,24 +245,22 @@ git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - \
 # So hand the leg the previous revision as a plain file. The test prefers git
 # and falls back to this, which keeps it working in both places without the
 # leg needing history it was intentionally not given.
-PREV_REV="$(git -C "$REPO" log --format=%H -- ufw-docker 2>/dev/null | sed -n '2p')"
-if [ -n "$PREV_REV" ]; then
-    if git -C "$REPO" show "$PREV_REV:ufw-docker" 2>/dev/null \
-        | docker exec -i "$NAME" sh -c 'cat > /root/ufw-docker/tests/.prev-ufw-docker'; then
-        dexec chmod 0755 /root/ufw-docker/tests/.prev-ufw-docker
-        say "previous revision ${PREV_REV:0:7} placed for the upgrade test"
-    fi
-else
-    say "NOTE no previous revision in git; the upgrade-from-real-release test will skip"
-fi
+# `prev` is the revision before this one; `legacy` is the last release under the
+# old name. CI must have both: without them the upgrade tests have nothing to
+# upgrade from, so a missing one stops the leg rather than skipping quietly.
+for which in prev legacy; do
+    "$REPO/tests/prev-revision.sh" "$which" \
+        | docker exec -i "$NAME" sh -c "cat > /root/ufw-containers/tests/.prev-$which && chmod 0755 /root/ufw-containers/tests/.prev-$which" \
+        || { echo "could not place the $which revision for the upgrade tests (needs full history and tags)"; exit 1; }
+done
 
 say "prepare the suite"
 dexec sh -c '
     set -e
-    install -m 0755 /root/ufw-docker/ufw-docker /usr/local/sbin/ufw-docker
+    install -m 0755 /root/ufw-containers/ufw-containers /usr/local/sbin/ufw-containers
     ufw allow 22/tcp >/dev/null
     ufw --force enable >/dev/null
-    touch /etc/ufw-docker-tests-allowed
+    touch /etc/ufw-containers-tests-allowed
     ufw status verbose
 ' || exit 1
 
@@ -274,7 +272,7 @@ say "run the suite"
 #   LEG_BATS_ARGS='-f "install wires"' tests/container-leg.sh debian:10 nft
 # Empty for a real run, which is what CI passes.
 dexec sh -c "
-    cd /root/ufw-docker
+    cd /root/ufw-containers
     HOST_IP=\$(ip -4 -br addr show scope global | awk 'NR==1{print \$3}' | cut -d/ -f1)
     echo \"probing \$HOST_IP\"
     HOST_IP=\"\$HOST_IP\" tests/run.sh --tap ${LEG_BATS_ARGS:-}
@@ -302,7 +300,7 @@ fi
 # LEG_PHASES narrows them while debugging, e.g. LEG_PHASES=coldboot.
 #
 # RE-INSTALL FIRST, and the reason is a trap this walked straight into. The
-# suite's teardown_file ends with `ufw-docker remove --force`, so by the time
+# suite's teardown_file ends with `ufw-containers remove --force`, so by the time
 # these phases run the tool is UNINSTALLED -- no stanza, no self-heal unit, no
 # jumps. The cold-boot phase duly found nothing to repair and still reported
 # "status is green after the boot", because `status` on an uninstalled host is
@@ -312,9 +310,9 @@ fi
 # well is deliberate belt-and-braces: one place that sets it up, and a phase
 # that refuses to run if it somehow is not true.
 say "re-install for the phases (the suite's teardown removes the tool)"
-dexec sh -c '/usr/local/sbin/ufw-docker install >/dev/null 2>&1
-    /usr/local/sbin/ufw-docker status >/dev/null 2>&1' \
-    || { echo "FAIL  could not re-install before the phases"; dexec /usr/local/sbin/ufw-docker status || true; rc=1; }
+dexec sh -c '/usr/local/sbin/ufw-containers install >/dev/null 2>&1
+    /usr/local/sbin/ufw-containers status >/dev/null 2>&1' \
+    || { echo "FAIL  could not re-install before the phases"; dexec /usr/local/sbin/ufw-containers status || true; rc=1; }
 
 PHASES="${LEG_PHASES:-load rootless coldboot}"
 for phase in $PHASES; do

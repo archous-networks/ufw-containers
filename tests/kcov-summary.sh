@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # tests/kcov-summary.sh <coverage.json>
 #
-# Print "<percent> <covered> <total>" for ufw-docker ITSELF, or "" "" 0 when
+# Print "<percent> <covered> <total>" for ufw-containers ITSELF, or "" "" 0 when
 # the report has no entry for it.
 #
 # Why not read the report's aggregate: the upgrade test writes the previous
-# revision of the tool to a temp file, and `--include-pattern=ufw-docker`
+# revision of the tool to a temp file, and `--include-pattern=ufw-containers`
 # matched that too. The report then held two files and the aggregate blended
 # them -- publishing "57.79% (1065 of 1843)" when the tool's own figure was
 # 78.84% (734 of 931). Not a false green, but a wrong number presented with
@@ -30,9 +30,9 @@ except Exception:
     raise SystemExit
 
 for f in data.get("files", []):
-    # endswith("/ufw-docker") and not "-prev": match the tool, never a copy
+    # endswith("/ufw-containers") and not "-prev": match the tool, never a copy
     # of it that some test happened to leave lying around.
-    if f.get("file", "").endswith("/ufw-docker"):
+    if f.get("file", "").endswith("/ufw-containers"):
         print(f.get("percent_covered", ""), f.get("covered_lines", ""), f.get("total_lines", 0))
         break
 else:

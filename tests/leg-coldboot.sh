@@ -38,7 +38,7 @@ pass() { echo "pass  $*"; }
 #      closed pipe, takes SIGPIPE and exits 141 -- which pipefail makes the
 #      status of the whole pipeline. So a MATCH reports failure. Measured: 141.
 #
-#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-docker
+#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-containers
 #      status` returns 1 whenever any check is red, so "does its output mention
 #      X" came back false purely because something unrelated was wrong.
 #
@@ -72,13 +72,13 @@ says() {   # says <substring> <command...>
 say "precondition: the tool is installed and wired"
 # Ask `status`, rather than grepping after.rules for a marker string. The
 # first version of this check spelled the marker backwards -- it is
-# `BEGIN DOCKER-UFW`, not `BEGIN UFW-DOCKER` -- and all three phases inherited
+# `BEGIN DOCKER-UFW` at the time, not `BEGIN UFW-DOCKER` -- and all three phases inherited
 # the same typo. The suite had the identical transposition inside a negative
 # assertion, where it had been passing unconditionally. One source of truth.
-if ! says 'IPv4 wired' dexec /usr/local/sbin/ufw-docker status; then
+if ! says 'IPv4 wired' dexec /usr/local/sbin/ufw-containers status; then
     echo "FAIL  the tool is not installed and wired — nothing for the self-heal unit to repair."
     echo "      This phase proves nothing without it. Not a pass."
-    dexec /usr/local/sbin/ufw-docker status 2>&1 | tail -20
+    dexec /usr/local/sbin/ufw-containers status 2>&1 | tail -20
     exit 1
 fi
 pre_jumps="$(dexec sh -c 'iptables -S DOCKER-USER 2>/dev/null | awk "/ufw-user-input/{n++} END{print n+0}"')"
@@ -89,22 +89,22 @@ fi
 pass "stanza installed, DOCKER-USER wired ($pre_jumps jumps)"
 
 say "arm the saboteur (empties DOCKER-USER after ufw, before self-heal)"
-dexec sh -c 'cat > /etc/systemd/system/ufw-docker-legboot-saboteur.service <<UNIT
+dexec sh -c 'cat > /etc/systemd/system/ufw-containers-legboot-saboteur.service <<UNIT
 [Unit]
-Description=TEST ONLY - empty DOCKER-USER after ufw, to exercise ufw-docker-selfheal
+Description=TEST ONLY - empty DOCKER-USER after ufw, to exercise ufw-containers-selfheal
 After=ufw.service docker.service
-Before=ufw-docker-selfheal.service
+Before=ufw-containers-selfheal.service
 Wants=ufw.service docker.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c "for i in iptables ip6tables; do \$i -F DOCKER-USER 2>/dev/null; \$i -A DOCKER-USER -j RETURN 2>/dev/null; done; logger -t ufw-docker-legboot saboteur-ran"
+ExecStart=/bin/sh -c "for i in iptables ip6tables; do \$i -F DOCKER-USER 2>/dev/null; \$i -A DOCKER-USER -j RETURN 2>/dev/null; done; logger -t ufw-containers-legboot saboteur-ran"
 
 [Install]
 WantedBy=multi-user.target
 UNIT
-systemctl daemon-reload && systemctl enable ufw-docker-legboot-saboteur.service >/dev/null 2>&1' \
+systemctl daemon-reload && systemctl enable ufw-containers-legboot-saboteur.service >/dev/null 2>&1' \
     || { echo "FAIL  could not arm the saboteur"; exit 1; }
 
 # The freshness signal. /run is a --tmpfs, so it is recreated on container
@@ -145,13 +145,13 @@ fi
 
 # Without this the whole test can pass having broken nothing. Not a pass --
 # INCONCLUSIVE is a distinct outcome and must not be graded as success.
-if says saboteur-ran jrnl ufw-docker-legboot; then
+if says saboteur-ran jrnl ufw-containers-legboot; then
     pass "the saboteur ran, so there was genuinely something to repair"
 else
     fail "the saboteur never ran — INCONCLUSIVE, not a pass"
 fi
 
-heal="$(jrnl ufw-docker-selfheal)"
+heal="$(jrnl ufw-containers-selfheal)"
 case "$heal" in
     *"DOCKER-USER unwired"*)
         pass "self-heal SAW the broken chain and repaired it" ;;
@@ -170,17 +170,17 @@ echo "jumps: before=$jumps_before after=$jumps_after"
     && pass "DOCKER-USER is wired again" \
     || fail "DOCKER-USER is still empty — container ports would be UNFILTERED"
 
-if dexec systemctl is-active --quiet ufw-docker-selfheal.service; then
+if dexec systemctl is-active --quiet ufw-containers-selfheal.service; then
     pass "the self-heal unit itself is active, not failed"
 else
-    fail "the self-heal unit is $(dexec systemctl is-active ufw-docker-selfheal.service 2>&1) — see status check 'selfheal'"
+    fail "the self-heal unit is $(dexec systemctl is-active ufw-containers-selfheal.service 2>&1) — see status check 'selfheal'"
 fi
 
 # NOT just rc=0. `status` returns 0 on a host where the tool is not installed
 # at all, so a bare exit-code check here passed on the very run that proved
 # nothing. Require that it says it IS wired.
-if says 'IPv4 wired' dexec /usr/local/sbin/ufw-docker status; then
-    dexec /usr/local/sbin/ufw-docker status >/dev/null 2>&1 \
+if says 'IPv4 wired' dexec /usr/local/sbin/ufw-containers status; then
+    dexec /usr/local/sbin/ufw-containers status >/dev/null 2>&1 \
         && pass "status is green AND reports the host wired" \
         || fail "status reports the host wired but still exits non-zero"
 else
@@ -190,8 +190,8 @@ fi
 # ALWAYS, pass or fail. A fixture that survives its own test poisons whatever
 # runs next in this container.
 say "disarm"
-dexec sh -c 'systemctl disable ufw-docker-legboot-saboteur.service >/dev/null 2>&1
-rm -f /etc/systemd/system/ufw-docker-legboot-saboteur.service
+dexec sh -c 'systemctl disable ufw-containers-legboot-saboteur.service >/dev/null 2>&1
+rm -f /etc/systemd/system/ufw-containers-legboot-saboteur.service
 systemctl daemon-reload 2>/dev/null' || true
 
 exit $rc

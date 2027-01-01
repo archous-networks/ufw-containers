@@ -22,8 +22,8 @@
     }
   },
   "remoteControlAtStartup": true,
-  "remoteLabel": "ufw-docker",
-  "sessionName": "ufw-docker",
+  "remoteLabel": "ufw-containers",
+  "sessionName": "ufw-containers",
   "updater": {
     "enabled": true,
     "interval": "6h",

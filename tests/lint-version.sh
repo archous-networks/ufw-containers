@@ -12,16 +12,16 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
-TOOL="$REPO/ufw-docker"
+TOOL="$REPO/ufw-containers"
 rc=0
 
 V="$(grep -oE '^VERSION="[0-9]+\.[0-9]+\.[0-9]+"' "$TOOL" | head -1 | cut -d'"' -f2)"
 if [ -z "$V" ]; then
-    echo "### NO WELL-FORMED VERSION in ufw-docker"
+    echo "### NO WELL-FORMED VERSION in ufw-containers"
     echo "    expected a line like: VERSION=\"1.2.3\""
     exit 1
 fi
-echo "ufw-docker VERSION = $V"
+echo "ufw-containers VERSION = $V"
 
 # The tag, when there is one. Locally there usually is not, and that is fine --
 # this half only gates a release.
@@ -30,8 +30,8 @@ if [ -n "$TAG" ] && [ "${TAG#v}" != "$TAG" ]; then
     if [ "${TAG#v}" != "$V" ]; then
         echo "### TAG AND VERSION DISAGREE"
         echo "    tag:              $TAG  (implies ${TAG#v})"
-        echo "    ufw-docker says:  $V"
-        echo "    Bump VERSION in ufw-docker, or tag the version that is in it."
+        echo "    ufw-containers says:  $V"
+        echo "    Bump VERSION in ufw-containers, or tag the version that is in it."
         rc=1
     else
         echo "ok  tag $TAG matches VERSION"
@@ -41,7 +41,7 @@ else
 fi
 
 # The stanza must carry the same version, since `status` reads it back.
-if ! grep -q 'Managed by ufw-docker \$VERSION' "$TOOL"; then
+if ! grep -q 'Managed by ufw-containers \$VERSION' "$TOOL"; then
     echo "### THE STANZA NO LONGER RECORDS \$VERSION"
     echo "    'status' reads that line to report which version wired a host,"
     echo "    and to warn when the binary has since been replaced."

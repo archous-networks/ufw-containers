@@ -135,7 +135,7 @@ BODY="$(mktemp)"
     echo
 
     run_line=""
-    [ -n "${GITHUB_RUN_ID:-}" ] && run_line=" · [run ${GITHUB_RUN_NUMBER:-?}](https://github.com/${GITHUB_REPOSITORY:-archous-networks/ufw-docker}/actions/runs/${GITHUB_RUN_ID})"
+    [ -n "${GITHUB_RUN_ID:-}" ] && run_line=" · [run ${GITHUB_RUN_NUMBER:-?}](https://github.com/${GITHUB_REPOSITORY:-archous-networks/ufw-containers}/actions/runs/${GITHUB_RUN_ID})"
     echo "Every combination below runs on **every push**. Last updated $(date -u '+%Y-%m-%d %H:%M UTC')${run_line}, commit \`$(printf '%.7s' "${GITHUB_SHA:-unknown}")\`."
     echo
 

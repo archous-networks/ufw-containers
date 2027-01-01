@@ -6,11 +6,11 @@ Dropped by our chain, logged with its own prefix and rate-limited to 3/min — t
 limit ufw applies to its own blocks:
 
 ```
-[UFW DOCKER BLOCK] IN=ens192 OUT=br-170139de947a SRC=203.0.113.9 DST=172.18.251.3 ... DPT=8089
+[UFW CONTAINER BLOCK] IN=ens192 OUT=br-170139de947a SRC=203.0.113.9 DST=172.18.251.3 ... DPT=8089
 ```
 
 ```bash
-journalctl -k | grep 'UFW DOCKER BLOCK'
+journalctl -k | grep 'UFW CONTAINER BLOCK'
 ```
 
 A distinct prefix from ufw's `[UFW BLOCK]`, so container drops are distinguishable from
@@ -26,7 +26,7 @@ log, which is the opposite of what ufw sets you up to expect.
 
 ufw's own logging chain is populated by a later pass. Declaring it in `after.rules` (which
 we must, to reference it) would **flush it** and silence ufw's own logging entirely. A
-self-contained `ufw-docker-logging-deny` has no such dependency.
+self-contained `ufw-containers-logging-deny` has no such dependency.
 
 ### It follows `ufw logging`, but only at install time
 
@@ -43,24 +43,24 @@ ufw logging is OFF but ours is still ON — re-run install to match
 ufw logging is ON but ours is OFF — re-run install to match
 ```
 
-Both directions are covered by a test. Re-run `ufw-docker install` after any
+Both directions are covered by a test. Re-run `ufw-containers install` after any
 `ufw logging on|off`.
 
 ## Everything else
 
 | What | Where |
 |---|---|
-| self-heal decisions | `journalctl -t ufw-docker-selfheal` |
-| what a self-heal repair did | `/var/log/ufw-docker-selfheal.log` |
+| self-heal decisions | `journalctl -t ufw-containers-selfheal` |
+| what a self-heal repair did | `/var/log/ufw-containers-selfheal.log` |
 | rescue snapshots of a broken firewall | `/var/backups/ufw-rescue-<timestamp>/` |
-| `install` / `remove` / `rescue` | `journalctl -t ufw-docker` — see below |
+| `install` / `remove` / `rescue` | `journalctl -t ufw-containers` — see below |
 
 ## The audit trail
 
-Every state-changing run writes one line to syslog, tagged `ufw-docker`:
+Every state-changing run writes one line to syslog, tagged `ufw-containers`:
 
 ```bash
-sudo journalctl -t ufw-docker
+sudo journalctl -t ufw-containers
 ```
 
 ```
@@ -83,14 +83,14 @@ Deliberately best-effort: a host without `logger` loses the trail rather than th
 The chain counters answer "is anything actually being dropped":
 
 ```bash
-sudo ufw-docker status --counters      # the same numbers, with the caveats attached
+sudo ufw-containers status --counters      # the same numbers, with the caveats attached
 ```
 
 or the raw form:
 
 ```bash
 sudo iptables -L DOCKER-USER -v -n --line-numbers
-sudo iptables -L ufw-docker-logging-deny -v -n
+sudo iptables -L ufw-containers-logging-deny -v -n
 ```
 
 **"Wired but filtering nothing" is the quietest failure in this design**, and a packet

@@ -7,9 +7,9 @@ What `install` writes, and why each line is there.
 `/etc/ufw/after.rules` (and `after6.rules` for IPv6), between markers:
 
 ```
-# BEGIN DOCKER-UFW
+# BEGIN UFW-CONTAINERS
 ...
-# END DOCKER-UFW
+# END UFW-CONTAINERS
 ```
 
 **`docker-compose.yml`-style files are never edited, and neither is `before.rules` or
@@ -21,7 +21,7 @@ and is applied on every `ufw reload`.
 ```
 :ufw-user-input - [0:0]
 :ufw-user-forward - [0:0]
-:ufw-docker-logging-deny - [0:0]
+:ufw-containers-logging-deny - [0:0]
 :DOCKER-USER - [0:0]
 ```
 
@@ -56,7 +56,7 @@ Interface names are **not** usable as the handle: `br-<id>` is derived from the 
 and changes when a network is recreated. Subnets are stable.
 
 Because they are captured at install time, a network created **afterwards** is covered by
-nothing. `ufw-docker status` detects that and says so — see
+nothing. `ufw-containers status` detects that and says so — see
 [troubleshooting.md](troubleshooting.md#subnet-drift).
 
 ## Idempotence

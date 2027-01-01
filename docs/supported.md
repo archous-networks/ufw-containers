@@ -4,13 +4,13 @@ This tool **refuses to install** on a platform nothing has proven it works on. T
 not caution for its own sake: the failure it prevents is silent. `install` would succeed,
 `status` would report everything wired, and nothing would be filtered.
 
-The authoritative copy of this table is a heredoc inside `ufw-docker` itself, because the
+The authoritative copy of this table is a heredoc inside `ufw-containers` itself, because the
 preflight has to read it on a host that has only ever downloaded that one file. This page
 is the human-readable copy, and `tests/lint-supported.sh` fails the build if the two
 disagree.
 
 ```
-ufw-docker platforms      # the matrix, plus where this host sits in it
+ufw-containers platforms      # the matrix, plus where this host sits in it
 ```
 
 ## The matrix
@@ -64,7 +64,7 @@ above is the evidence.
 | host | distro | ufw | backend | docker | how we know |
 |---|---|---|---|---|---|
 | dev-00 | Debian 12 | 0.36.2 | nf_tables | 29.7.1 | full suite on demand — 52/52, host state restored exactly — plus a verified cold boot, which is the one thing CI cannot do |
-| site-00 | Debian 12 | 0.36.2 | nf_tables | 29.9.2 | `tools/ufw-docker-survey` only |
+| site-00 | Debian 12 | 0.36.2 | nf_tables | 29.9.2 | `tools/ufw-containers-survey` only |
 | dev-01 | Debian 13 | 0.36.2 | nf_tables | 29.6.1 | survey; 1.0.0 installed with `--unsupported --force` (before the `deb13` row) governing a live reverse proxy: allow, deny and route-allow verified from outside probes, wiring intact across two `ufw reload`s |
 
 > An earlier version of this page had both of those **in the matrix**, as two rows with
@@ -83,7 +83,7 @@ because this project has twice been wrong about which was which.
 
 To add one:
 
-1. Run `sudo tools/ufw-docker-survey` on the host and keep the output.
+1. Run `sudo tools/ufw-containers-survey` on the host and keep the output.
 2. **Add a CI leg for it** — a `base` and `backend` pair in the `distro` job of
    `.github/workflows/test.yml` — and get it green. Try it locally first with
    `tests/container-leg.sh <base-image> <nft|legacy>`, which is the same script.
@@ -120,7 +120,7 @@ the word "unsupported" on something harmless is how it stops being read when it 
 ## Overriding it
 
 ```
-sudo ufw-docker install --unsupported --force
+sudo ufw-containers install --unsupported --force
 ```
 
 Both flags are required — one flag is something you can paste from a forum post without

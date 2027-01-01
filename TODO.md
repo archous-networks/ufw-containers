@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**Open, in this order: V1, then N1, then P1.** The rest of this file records what was done and why.
+**Open, in this order: V1, then P1.** The rest of this file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -19,30 +19,7 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 | # | | | |
 |---|---|---|---|
 | **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
-| **N1** | S1 [decided 2027-01-01] | **Rename to `ufw-containers`, as 2.0.0** | See *N1* below |
 | **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
-
-### N1 · Rename to `ufw-containers`
-
-`chaifeng/ufw-docker` is older, far better known, and works differently, yet shares our
-command name and two subcommands (`install`, `status`). Following the wrong guide on a live
-firewall is the risk. Not `docker-ufw`: the same two words, and the naming pattern of a
-Docker CLI plugin. Ships after 1.0.2 and V1, as its own release.
-
-Rename once, to names that do not assume Docker, so P1 does not force a second migration:
-
-| on an installed host | |
-|---|---|
-| `/usr/local/sbin/ufw-docker` | new path, plus a stub at the old one that points to the new name. **Only replace a file that is ours**: the other project uses the same filename |
-| stanza markers, `Managed by ufw-docker` in `before.init` | recognise **both** old and new, or an upgrade leaves two stanzas or refuses its own hook |
-| `ufw-docker-selfheal.service` | disable and remove the old unit, or two run at boot |
-| `after*.rules.ufw-docker-bak-*`, `before.init.ufw-docker-backup` | `remove` must still restore from the old names |
-| `ufw-docker-logging-deny` chain | the old chain must not linger after an upgrade |
-| syslog tags, `/var/log/ufw-docker-selfheal.log`, `[UFW DOCKER BLOCK]` | people may alert on these; list each change in the release notes |
-
-Also: publish the release asset under both names for a while, because GitHub redirects a
-renamed repo but not a renamed file. Check the name against the Debian and Ubuntu archives
-first. CI must upgrade from a real 1.0.x, on every leg, and prove nothing old survives.
 
 ### P1 · Podman
 
@@ -61,6 +38,14 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
 ---
 
 ## Implemented since this list was written
+
+- **2.0.0: renamed from `ufw-docker` to `ufw-containers`.** `chaifeng/ufw-docker` is older,
+  far better known and works differently, yet shared our command name and two subcommands.
+  Following the wrong guide on a live firewall was the risk. Not `docker-ufw`: the same
+  two words, and the naming pattern of a Docker CLI plugin. Everything was renamed once, to
+  names that do not assume Docker, so that P1 does not force a second migration. `install`
+  [moves a 1.x host](docs/operations.md#upgrading-from-ufw-docker-1x), and CI upgrades from the real
+  1.0.1 on every leg.
 
 - **1.0.2: one answer to "does ufw permit SSH here".** `status`, `install`, self-heal and
   `rescue` each had their own. Only `rescue` understood custom ports and interface rules,
@@ -134,7 +119,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
 - **A6** reclassified from "untested" to **understood**: Docker's own `raw`/PREROUTING
   DROP sits ahead of FORWARD when the daemon lacks `ip6tables`, so the v6 stanza is
   correct but unreachable. Full verification needs a daemon config change.
-- **A3b / C3** `status` now reports a container count, `ufw-docker containers` lists
+- **A3b / C3** `status` now reports a container count, `ufw-containers containers` lists
   addresses and flags dynamic ones, and `status --rules` lists the two chains containers
   are judged by, in the order consulted. Verified.
 - **A5 withdrawn — it was wrong.** It claimed host and container policy "share one
@@ -145,7 +130,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   so a malformed one is refused rather than discovered by a failed `ufw reload`. Partial
   by nature: `--test` catches syntax, not a jump to a nonexistent chain (measured, rc=0).
   The latter is covered by construction, and both rows are pinned by a test.
-- **C1** every state-changing run logs one line to syslog (`journalctl -t ufw-docker`).
+- **C1** every state-changing run logs one line to syslog (`journalctl -t ufw-containers`).
 - **C2** our `LOG` rule now follows `ufw logging` at install time, and `status` reports a
   divergence in either direction. Both directions tested.
 - **D1** `install --dry-run` previews the exact stanza and changes nothing — asserted by
@@ -259,11 +244,11 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   operator-rule invariant flagged; it was downstream of that same cascade and vanished
   once the cascade did. Worth recording that the right move there was to fix the known
   cause and re-measure rather than reason out a fix for the symptom.
-- **E10 stage 1 — the supported-platform matrix.** A heredoc inside `ufw-docker`, because
+- **E10 stage 1 — the supported-platform matrix.** A heredoc inside `ufw-containers`, because
   the preflight must read it on a host that downloaded only that file. Matching is on
   distro + major version + iptables backend; ufw and Docker versions are recorded but
   deliberately not matched on, since gating on them would make every routine upgrade a
-  refusal. Three consumers: the preflight, `ufw-docker platforms`, and
+  refusal. Three consumers: the preflight, `ufw-containers platforms`, and
   `tests/lint-supported.sh`, which fails the build when the heredoc and
   `docs/supported.md` disagree — proven to fire in both directions, including the
   dangerous one where the docs claim `supported` for something nothing proved.
@@ -273,7 +258,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   disagreed the instant the legacy leg went green. The matrix owns it now. The same
   mistake had appeared in the suite, where `host_supported()` re-implemented the rule
   instead of asking the tool; it asks now.
-- **The survey refused to be wrong.** `tools/ufw-docker-survey` run without root
+- **The survey refused to be wrong.** `tools/ufw-containers-survey` run without root
   reported `ufw NOT INSTALLED`, `iptables NOT FOUND`, `stanza (none)` and `before.init
   CUSTOMISED BY OPERATOR` — four confident falsehoods on a completely healthy host,
   because every one of those reads is root-only and the code treated "cannot read" as
@@ -319,7 +304,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   detector is shared with `status`, so both ask the same question.
 
 - **F1 + F2 — releases, and verifying a download.** The README told people to curl
-  `ufw-docker` from the tip of `main`, so a customer installing during a push got an
+  `ufw-containers` from the tip of `main`, so a customer installing during a push got an
   arbitrary intermediate commit — possibly one between "stanza written" and "stanza
   verified" — on a tool that rewrites their firewall, with nothing to indicate anything
   was wrong.
@@ -347,7 +332,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   - **A7** host-network containers are listed in their own section of `containers`, and
     counted in `status`. The behaviour was always right; the *presentation* was the bug —
     they have no address, so they were dropped entirely and you could not see the thing
-    you could not target. The wording is deliberately **"not governed by ufw-docker"**
+    you could not target. The wording is deliberately **"not governed by ufw-containers"**
     and never "unsupported": these work correctly, and spending that word on something
     harmless is how it stops being read for Swarm and rootless.
   - **A10** the per-container test network now takes an explicit
@@ -403,7 +388,7 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
 
   ```
   17:43:42  saboteur emptied DOCKER-USER
-  17:43:42  ufw-docker-selfheal starts (sleeps 20s by design)
+  17:43:42  ufw-containers-selfheal starts (sleeps 20s by design)
   17:44:02  "stanza installed but DOCKER-USER unwired - reloading ufw"
   17:44:06  finished — jumps: 3, status healthy
   ```
@@ -424,8 +409,8 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
   it is runtime state, and ufw rewires it from the stanza at boot long before the unit
   looks. The unit logged `ufw healthy at boot`, the test counted the healthy firewall as
   proof the unit had fixed it, and two bugs hid the evidence — a non-persistent arming
-  method, and `verify` grepping journal tag `ufw-docker` when `cmd_selfheal` logs as
-  `ufw-docker-selfheal`. `verify` now reports **INCONCLUSIVE** rather than PASS unless
+  method, and `verify` grepping journal tag `ufw-containers` when `cmd_selfheal` logs as
+  `ufw-containers-selfheal`. `verify` now reports **INCONCLUSIVE** rather than PASS unless
   the saboteur fired *and* self-heal logged the repair, with `healthy at boot` called out
   explicitly as the trap it is.
 
@@ -445,7 +430,7 @@ were bugs rather than decisions:
   unhealthy.
 - **Blocked container traffic was invisible.** `-j DROP` was bare, so ufw logged host
   blocks and said nothing about container blocks — the opposite of what a ufw user expects.
-  Now routed through `ufw-docker-logging-deny` with a `[UFW DOCKER BLOCK]` prefix and the
+  Now routed through `ufw-containers-logging-deny` with a `[UFW CONTAINER BLOCK]` prefix and the
   same 3/min limit ufw uses. (C2 below is the residue: it ignores `ufw logging off`.)
 
 Also corrected: `rescue`'s nft detection matched the string `incompatible`, which

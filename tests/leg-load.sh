@@ -37,7 +37,7 @@ pass() { echo "pass  $*"; }
 #      closed pipe, takes SIGPIPE and exits 141 -- which pipefail makes the
 #      status of the whole pipeline. So a MATCH reports failure. Measured: 141.
 #
-#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-docker
+#   2. pipefail also propagates the PRODUCER's own exit status. `ufw-containers
 #      status` returns 1 whenever any check is red, so "does its output mention
 #      X" came back false purely because something unrelated was wrong.
 #
@@ -65,10 +65,10 @@ trap cleanup EXIT
 # connection succeeds and the DENY half of this looks like a leak.
 say "precondition: the tool is installed and wired"
 # Ask `status` rather than grepping after.rules: the marker is
-# `BEGIN DOCKER-UFW`, and the first version of this check spelled it backwards.
-says 'IPv4 wired' dexec /usr/local/sbin/ufw-docker status \
+# `BEGIN UFW-CONTAINERS`, and the first version of this check spelled it backwards.
+says 'IPv4 wired' dexec /usr/local/sbin/ufw-containers status \
     || { echo "FAIL  the tool is not installed and wired — nothing would be filtering. Not a pass."
-         dexec /usr/local/sbin/ufw-docker status 2>&1 | tail -20; exit 1; }
+         dexec /usr/local/sbin/ufw-containers status 2>&1 | tail -20; exit 1; }
 
 say "start a published container"
 # PUBLISH 1:1, AND DO NOT "TIDY" THIS TO -p $PORT:80.
@@ -165,7 +165,7 @@ else
     diff <(printf '%s\n' "$b") <(printf '%s\n' "$a") | head -20
 fi
 
-dexec /usr/local/sbin/ufw-docker status >/dev/null 2>&1 \
+dexec /usr/local/sbin/ufw-containers status >/dev/null 2>&1 \
     && pass "status is still green after the load" \
     || fail "status reports a problem after the load"
 

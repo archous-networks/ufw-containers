@@ -1,35 +1,35 @@
 #!/usr/bin/env bash
 #
-# ufw-docker — make plain `ufw allow/deny` actually govern Docker-published ports.
+# ufw-containers — make plain `ufw allow/deny` actually govern Docker-published ports.
 #
-#   ufw-docker install         wire ufw into Docker's DOCKER-USER chain
+#   ufw-containers install         wire ufw into Docker's DOCKER-USER chain
 #                              (also enables a boot-time repair service;
 #                               --no-selfheal to skip it)
-#   ufw-docker remove          preview the undo; --force to actually do it
-#   ufw-docker remove --force --include-backups
+#   ufw-containers remove          preview the undo; --force to actually do it
+#   ufw-containers remove --force --include-backups
 #                              ...and delete old backups/rescue snapshots too
-#   ufw-docker install --dry-run
+#   ufw-containers install --dry-run
 #                              show exactly what install would write, and change
 #                              nothing at all
-#   ufw-docker install --unsupported --force
+#   ufw-containers install --unsupported --force
 #                              install on an environment we have NOT proven.
 #                              Both flags are required, and the fact is recorded
 #                              in the stanza and reported by every `status`.
-#   ufw-docker status          report what is wired and whether it is healthy
-#   ufw-docker status --rules  ...and list the ufw rules containers are judged by
-#   ufw-docker status --json   the same report, machine-readable, for monitoring
-#   ufw-docker status --counters
+#   ufw-containers status          report what is wired and whether it is healthy
+#   ufw-containers status --rules  ...and list the ufw rules containers are judged by
+#   ufw-containers status --json   the same report, machine-readable, for monitoring
+#   ufw-containers status --counters
 #                              ...and DOCKER-USER packet/byte counts
-#   ufw-docker remove --force --purge
+#   ufw-containers remove --force --purge
 #                              ...and delete this binary too
-#   ufw-docker containers      container addresses, for per-container rules
-#   ufw-docker platforms       the platforms this tool is proven on, and whether
+#   ufw-containers containers      container addresses, for per-container rules
+#   ufw-containers platforms       the platforms this tool is proven on, and whether
 #                              this host is one of them
-#   ufw-docker rescue          get SSH back and rebuild ufw after a bad state
-#   ufw-docker rescue --open   emergency: firewall OFF, you are definitely back in
-#   ufw-docker --version       print the version
+#   ufw-containers rescue          get SSH back and rebuild ufw after a bad state
+#   ufw-containers rescue --open   emergency: firewall OFF, you are definitely back in
+#   ufw-containers --version       print the version
 #
-#   ufw-docker <subcommand> --help
+#   ufw-containers <subcommand> --help
 #                              flags and caveats for that subcommand
 
 #
@@ -41,10 +41,25 @@
 
 set -uo pipefail
 
-VERSION="1.0.2"
+VERSION="2.0.0"
 
-MARK_BEGIN="# BEGIN DOCKER-UFW"
-MARK_END="# END DOCKER-UFW"
+MARK_BEGIN="# BEGIN UFW-CONTAINERS"
+MARK_END="# END UFW-CONTAINERS"
+
+# ── the name this tool had before 2.0.0 ────────────────────────────────────
+# It was `ufw-docker` until 2.0.0, which is also the name of an older and much
+# better known project. Hosts wired by 1.x carry that name in files, a chain
+# and a systemd unit, so everything that FINDS our work has to know both names,
+# and everything that WRITES uses only the new one. Missing one here means two
+# stanzas, or two units at boot.
+OLD_BIN=/usr/local/sbin/ufw-docker
+NEW_BIN=/usr/local/sbin/ufw-containers
+OLD_SELFHEAL_UNIT=/etc/systemd/system/ufw-docker-selfheal.service
+OLD_CHAIN=ufw-docker-logging-deny
+# sed and grep BRE (GNU), matching either generation's markers.
+MARK_BEGIN_RE='^# BEGIN \(UFW-CONTAINERS\|DOCKER-UFW\)$'
+MARK_END_RE='^# END \(UFW-CONTAINERS\|DOCKER-UFW\)$'
+has_stanza() { grep -q "$MARK_BEGIN_RE" "$1" 2>/dev/null; }
 
 # ── where ufw keeps its files ──────────────────────────────────────────────
 # Debian defaults, overridden by whatever this ufw was actually packaged with.
@@ -262,7 +277,7 @@ preflight() {
     local mstat; mstat="$(matrix_status)"
     [ "$mstat" = supported ] || pf_fail platform \
         "no proven platform matches this host ($(host_matrix_key)); nearest verdict: $mstat" \
-        "run 'ufw-docker platforms' to see the matrix, and tools/ufw-docker-survey to add a row"
+        "run 'ufw-containers platforms' to see the matrix, and tools/ufw-containers-survey to add a row"
 
     # 7. ufw's own files. If these are not where we think, we write a stanza
     #    nothing reads and report success -- failing silently, which is worse
@@ -271,7 +286,7 @@ preflight() {
     [ "$UFW_PATHS_DERIVED" -eq 1 ] && how="derived from ufw.common"
     ufw_paths_ok || pf_fail ufw-paths \
         "ufw's rules files are not where expected (looked in $UFW_DIR; $how)" \
-        "unusual ufw packaging; please report with 'ufw-docker status --json'"
+        "unusual ufw packaging; please report with 'ufw-containers status --json'"
 
     [ -z "$PF_FAILED" ]
 }
@@ -291,10 +306,10 @@ EOPF
 
 # ── the supported-platform matrix ──────────────────────────────────────────
 # Lives HERE, in the single shipped file, because the preflight must be able to
-# read it on a host that has only ever downloaded `ufw-docker` -- an external
+# read it on a host that has only ever downloaded `ufw-containers` -- an external
 # data file would be the one thing missing exactly when it is needed.
 #
-# Field order mirrors tools/ufw-docker-survey so a pasted survey line can be
+# Field order mirrors tools/ufw-containers-survey so a pasted survey line can be
 # matched against a row by eye.
 #
 # THE RULE: a row may say `supported` only where something actually proved it.
@@ -386,7 +401,7 @@ EOM
     say "this host: $(host_matrix_key)  ->  $(matrix_status)"
     say ""
     say "A row may say 'supported' only where the verified-by column names real"
-    say "evidence. Add a row by surveying the host (tools/ufw-docker-survey) and"
+    say "evidence. Add a row by surveying the host (tools/ufw-containers-survey) and"
     say "getting a green CI leg for it — not by assuming a family resemblance."
 }
 
@@ -579,7 +594,7 @@ die()  { bad "$*"; exit 1; }
 # best-effort: a missing `logger` must never stop a rescue.
 audit() {
     command -v logger >/dev/null 2>&1 \
-        && logger -t ufw-docker -p daemon.notice -- "$*" 2>/dev/null
+        && logger -t ufw-containers -p daemon.notice -- "$*" 2>/dev/null
     return 0
 }
 
@@ -639,7 +654,7 @@ prune_backups() {   # $1 = glob prefix
 # `--no-selfheal` exists for hosts whose boot-time state is owned by config
 # management or an immutable image, where an unexpected unit is the bigger
 # surprise.
-SELFHEAL_UNIT=/etc/systemd/system/ufw-docker-selfheal.service
+SELFHEAL_UNIT=/etc/systemd/system/ufw-containers-selfheal.service
 
 install_selfheal() {
     cat > "$SELFHEAL_UNIT" <<'UNIT'
@@ -653,14 +668,14 @@ Wants=ufw.service
 # including any that permit SSH" -- because that is what locks people out. A broader health
 # check would risk running a destructive rebuild over a merely unusual state.
 Type=oneshot
-ExecStart=/usr/local/sbin/ufw-docker selfheal
+ExecStart=/usr/local/sbin/ufw-containers selfheal
 RemainAfterExit=yes
 
 [Install]
 WantedBy=multi-user.target
 UNIT
     systemctl daemon-reload 2>/dev/null
-    systemctl enable ufw-docker-selfheal.service >/dev/null 2>&1 \
+    systemctl enable ufw-containers-selfheal.service >/dev/null 2>&1 \
         && ok "self-heal service installed and enabled" \
         || warn "self-heal service written but could not be enabled"
 
@@ -668,14 +683,92 @@ UNIT
     # the unit is dead until the binary is there, so say what fixes it rather
     # than only that it is wrong. `status` now re-reports this every run; it
     # used to be mentioned here once and never again.
-    [ -x /usr/local/sbin/ufw-docker ] \
-        || warn "the unit calls /usr/local/sbin/ufw-docker, which is not there yet — it
+    [ -x /usr/local/sbin/ufw-containers ] \
+        || warn "the unit calls /usr/local/sbin/ufw-containers, which is not there yet — it
     will FAIL at every boot until it is:
-        sudo install -m 0755 $0 /usr/local/sbin/ufw-docker"
+        sudo install -m 0755 $0 /usr/local/sbin/ufw-containers"
+}
+
+# ── moving a 1.x host to the new name ──────────────────────────────────────
+# What an install would still find under the old name, one line each.
+old_name_leftovers() {
+    [ -f "$OLD_SELFHEAL_UNIT" ] && echo "$OLD_SELFHEAL_UNIT"
+    old_binary_is_ours && ! old_binary_is_stub && echo "$OLD_BIN"
+    grep -qs '^# BEGIN DOCKER-UFW$' "$AFTER4" && echo "the stanza in $AFTER4"
+    grep -qs '^# BEGIN DOCKER-UFW$' "$AFTER6" && echo "the stanza in $AFTER6"
+    grep -qs 'Managed by ufw-docker' "$BEFORE_INIT" && echo "$BEFORE_INIT"
+    return 0
+}
+
+# chaifeng/ufw-docker installs to a file of the SAME NAME and is somebody
+# else's tool. Ours is recognised by content, never by path, and a symlink is
+# the operator's arrangement: neither is ever replaced.
+old_binary_is_ours() {
+    [ -f "$OLD_BIN" ] && [ ! -L "$OLD_BIN" ] || return 1
+    grep -qxF -e "SELFHEAL_UNIT=$OLD_SELFHEAL_UNIT" -e "OLD_SELFHEAL_UNIT=$OLD_SELFHEAL_UNIT" "$OLD_BIN" \
+        || old_binary_is_stub
+}
+# Line 2 exactly: this file contains the same words, in the heredoc below.
+old_binary_is_stub() {
+    case "$(sed -n 2p "$OLD_BIN" 2>/dev/null)" in "# ufw-docker was renamed to ufw-containers"*) return 0 ;; esac
+    return 1
+}
+
+# Put the new binary in place if the host has our old one and not the new one,
+# from whichever copy is running this, then leave a signpost at the old name. The signpost fails on purpose: a cron job calling the old name should be
+# noticed, not quietly stop checking anything.
+retire_old_binary() {
+    local tmp self
+    [ -e "$OLD_BIN" ] || return 0
+    if ! old_binary_is_ours; then
+        warn "$OLD_BIN is not this tool's old binary (another project uses that name); left alone"
+        return 0
+    fi
+    old_binary_is_stub && return 0
+    # $0 is `bash` when this is run from a pipe, hence the content check.
+    self="$(readlink -f "$0" 2>/dev/null)"
+    if [ ! -x "$NEW_BIN" ] && grep -qsxF "VERSION=\"$VERSION\"" "$self"; then
+        install -m 0755 "$self" "$NEW_BIN" && ok "installed as $NEW_BIN"
+    fi
+    if [ ! -x "$NEW_BIN" ]; then
+        warn "$OLD_BIN kept: $NEW_BIN is not there yet"
+        return 0
+    fi
+    # A new file moved over the old one, never a write into it: bash may still
+    # be reading the old one.
+    tmp="$(mktemp "$OLD_BIN.XXXXXX")" || return 0
+    cat > "$tmp" <<'STUB'
+#!/bin/sh
+# ufw-docker was renamed to ufw-containers in 2.0.0. This only says so.
+echo "ufw-docker is now ufw-containers. Run: ufw-containers $*" >&2
+exit 1
+STUB
+    chmod 0755 "$tmp" && mv -f "$tmp" "$OLD_BIN" \
+        && ok "$OLD_BIN now points to the new name" \
+        || { rm -f "$tmp"; warn "could not replace $OLD_BIN"; }
+}
+
+remove_old_selfheal() {
+    [ -f "$OLD_SELFHEAL_UNIT" ] || return 0
+    systemctl disable --now ufw-docker-selfheal.service >/dev/null 2>&1
+    rm -f "$OLD_SELFHEAL_UNIT"
+    systemctl daemon-reload 2>/dev/null
+    ok "old self-heal service (ufw-docker-selfheal) removed"
+}
+
+# Nothing refers to the old chain once the new stanza is loaded, but ufw only
+# tears down its own chains, so it would sit there until the next reboot.
+drop_old_chain() {
+    local ipt
+    for ipt in iptables ip6tables; do
+        "$ipt" -S "$OLD_CHAIN" >/dev/null 2>&1 || continue
+        "$ipt" -F "$OLD_CHAIN" 2>/dev/null
+        "$ipt" -X "$OLD_CHAIN" 2>/dev/null || warn "$ipt: could not delete the old chain $OLD_CHAIN"
+    done
 }
 
 # Which binary does the installed unit actually call? Read it out of the unit
-# rather than assuming /usr/local/sbin/ufw-docker, so an operator who edited
+# rather than assuming /usr/local/sbin/ufw-containers, so an operator who edited
 # the path still gets a true answer.
 #
 # systemd allows ExecStart=-/path, @/path and a few other prefix characters;
@@ -687,8 +780,9 @@ selfheal_execstart() {
 }
 
 remove_selfheal() {
+    remove_old_selfheal
     [ -f "$SELFHEAL_UNIT" ] || return 0
-    systemctl disable --now ufw-docker-selfheal.service >/dev/null 2>&1
+    systemctl disable --now ufw-containers-selfheal.service >/dev/null 2>&1
     rm -f "$SELFHEAL_UNIT"
     systemctl daemon-reload 2>/dev/null
     ok "self-heal service removed"
@@ -709,7 +803,7 @@ subnets() {   # $1 = 4|6
     #
     #     -A DOCKER-USER -s 192.168.1.0/24 -j RETURN          <- exempts the LAN
     #     -A DOCKER-USER -d 192.168.1.0/24 -j ufw-user-input  <- judges the LAN
-    #     -A DOCKER-USER -d 192.168.1.0/24 -j ufw-docker-logging-deny
+    #     -A DOCKER-USER -d 192.168.1.0/24 -j ufw-containers-logging-deny
     #
     # So: an entire real network silently exempted from forward filtering in
     # one direction and default-denied in the other, for containers this tool
@@ -751,7 +845,7 @@ nonbridge_networks() {
 # So these containers are not unprotected. They are protected by ordinary ufw,
 # under the ordinary default policy -- which is the opposite of the bridge
 # containers this tool governs, and worth saying out loud rather than leaving
-# an operator to assume `ufw-docker status` covered everything on the box.
+# an operator to assume `ufw-containers status` covered everything on the box.
 rootless_daemons() {
     local s uid name seen=""
     for s in /run/user/*/docker.sock; do
@@ -807,7 +901,7 @@ rootless_daemons() {
 # POLICY ON THE BUILT-IN CHAIN, not as a terminal rule inside ufw-user-input --
 # and our jump goes straight into ufw-user-input, so the default is never
 # consulted on the container path. Unmatched container traffic falls out of
-# ufw-user-input and lands on ufw-docker-logging-deny, which drops it.
+# ufw-user-input and lands on ufw-containers-logging-deny, which drops it.
 #
 # Consequence, on a host running `ufw default allow incoming`: installing this
 # tool takes every published container port from OPEN to CLOSED, with no rule
@@ -849,14 +943,14 @@ stanza() {   # $1 = 4|6
     [ -n "$nets" ] || return 1
 
     printf '%s\n' "$MARK_BEGIN"
-    printf '%s\n' "# Managed by ufw-docker $VERSION. Do not edit; re-run 'install'."
+    printf '%s\n' "# Managed by ufw-containers $VERSION. Do not edit; re-run 'install'."
     [ -n "$UNSUP_MARK" ] && printf '%s %s\n' "$MARK_UNSUP" "$UNSUP_MARK"
     printf '%s\n' "*filter"
     printf '%s\n' "# after.rules is restored BEFORE user.rules, so $chain does not"
     printf '%s\n' "# exist yet. Declaring it creates it; user.rules fills it in afterwards."
     printf ':%s - [0:0]\n' "$chain"
     printf ':%s - [0:0]\n' "$fchain"
-    printf ':ufw-docker-logging-deny - [0:0]\n'
+    printf ':ufw-containers-logging-deny - [0:0]\n'
     printf ':DOCKER-USER - [0:0]\n'
     printf '%s\n' "# Container-originated traffic is Docker's business."
     printf '%s\n' "$nets" | while read -r s; do [ -n "$s" ] && printf -- '-A DOCKER-USER -s %s -j RETURN\n' "$s"; done
@@ -875,17 +969,17 @@ stanza() {   # $1 = 4|6
     printf '%s\n' "# own logging. Same 3/min limit; distinct prefix so container blocks are"
     printf '%s\n' "# distinguishable from host blocks."
     if ufw_logging_on; then
-        printf -- '-A ufw-docker-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW DOCKER BLOCK] "\n'
+        printf -- '-A ufw-containers-logging-deny -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW CONTAINER BLOCK] "\n'
     else
         printf '%s\n' "# ufw logging is OFF, so ours is too. Re-run 'install' after 'ufw logging on'."
     fi
-    printf -- '-A ufw-docker-logging-deny -j DROP\n'
-    printf '%s\n' "$nets" | while read -r s; do [ -n "$s" ] && printf -- '-A DOCKER-USER -d %s -j ufw-docker-logging-deny\n' "$s"; done
+    printf -- '-A ufw-containers-logging-deny -j DROP\n'
+    printf '%s\n' "$nets" | while read -r s; do [ -n "$s" ] && printf -- '-A DOCKER-USER -d %s -j ufw-containers-logging-deny\n' "$s"; done
     printf 'COMMIT\n'
     printf '%s\n' "$MARK_END"
 }
 
-strip_stanza() { sed -i "/^${MARK_BEGIN}\$/,/^${MARK_END}\$/d" "$1" 2>/dev/null; }
+strip_stanza() { sed -i "/$MARK_BEGIN_RE/,/$MARK_END_RE/d" "$1" 2>/dev/null; }
 
 # Parse the stanza WITHOUT applying it.
 #
@@ -928,7 +1022,7 @@ validate_stanza() {   # $1 = 4|6 ; stanza text on stdin
 # nothing else notices: traffic to a new subnet matches none of our rules, so it
 # is neither allowed by ufw nor dropped by us.
 stanza_subnets() {   # $1 = rules file
-    sed -n "/^${MARK_BEGIN}\$/,/^${MARK_END}\$/p" "$1" 2>/dev/null \
+    sed -n "/$MARK_BEGIN_RE/,/$MARK_END_RE/p" "$1" 2>/dev/null \
         | grep -oE -- '-A DOCKER-USER -d [0-9a-fA-F:./]+' \
         | awk '{print $4}' | sort -u
 }
@@ -949,7 +1043,7 @@ stanza_subnets() {   # $1 = rules file
 BEFORE_INIT_STOCK=/usr/share/ufw/before.init
 hook_kind() {
     [ -f "$BEFORE_INIT" ] || { printf absent; return 0; }
-    if grep -q 'Managed by ufw-docker' "$BEFORE_INIT" 2>/dev/null; then printf ours
+    if grep -qE 'Managed by ufw-(containers|docker)' "$BEFORE_INIT" 2>/dev/null; then printf ours
     elif cmp -s "$BEFORE_INIT" "$BEFORE_INIT_STOCK"; then printf stock
     elif grep -qE '^[^#]*-F DOCKER-USER' "$BEFORE_INIT" 2>/dev/null; then printf merged
     else printf custom
@@ -1002,10 +1096,10 @@ install_hook() {
     # Only the stock file is an original worth restoring. Backing up whatever
     # was there saved OUR hook as "the original" on a re-install, and `remove`
     # then put it back.
-    [ "$kind" = stock ] && [ ! -f "$f.ufw-docker-backup" ] && cp -a "$f" "$f.ufw-docker-backup"
+    [ "$kind" = stock ] && [ ! -f "$f.ufw-containers-backup" ] && [ ! -f "$f.ufw-docker-backup" ] && cp -a "$f" "$f.ufw-containers-backup"
     cat > "$f" <<'INIT'
 #!/bin/sh
-# Managed by ufw-docker.
+# Managed by ufw-containers.
 #
 # WHY THIS IS REQUIRED, AND IS NOT OPTIONAL:
 #
@@ -1058,7 +1152,7 @@ cmd_install() {
         shift
     done
 
-    local banner="ufw-docker install"
+    local banner="ufw-containers install"
     [ "$dry" -eq 1 ] && banner="$banner (DRY RUN — nothing will be changed)"
     head_ "$banner"
 
@@ -1080,7 +1174,7 @@ cmd_install() {
             if [ "$unsup" -eq 0 ]; then
                 say ""
                 say "To proceed anyway, knowing the above:"
-                say "    ufw-docker install --unsupported --force"
+                say "    ufw-containers install --unsupported --force"
                 audit "install REFUSED — unsupported environment ($PF_FAILED)"
                 exit 1
             fi
@@ -1090,7 +1184,7 @@ cmd_install() {
                 say ""
                 say "--unsupported alone is not enough. Add --force to confirm you"
                 say "have read the above and accept that filtering may not work:"
-                say "    ufw-docker install --unsupported --force"
+                say "    ufw-containers install --unsupported --force"
                 audit "install REFUSED — --unsupported given without --force ($PF_FAILED)"
                 exit 1
             fi
@@ -1099,7 +1193,7 @@ cmd_install() {
             warn "PROCEEDING ANYWAY — --unsupported --force was given."
             warn "This host is NOT a proven configuration. Filtering may silently"
             warn "not work. This is recorded in the stanza and reported by every"
-            warn "'ufw-docker status' run from now on."
+            warn "'ufw-containers status' run from now on."
             audit "install PROCEEDING IN UNSUPPORTED MODE ($PF_FAILED)"
         fi
     fi
@@ -1131,7 +1225,7 @@ cmd_install() {
     The IPv6 stanza below will be written but NOT consulted, and v6 traffic into
     containers stays unfiltered. 'status' will report this red until it is fixed:
         sudo sed -i 's/^IPV6=.*/IPV6=yes/' $UFW_DEFAULTS
-        sudo ufw reload && sudo ufw-docker install"
+        sudo ufw reload && sudo ufw-containers install"
     fi
 
     # Generate and PARSE both stanzas before touching anything. `remove`
@@ -1164,15 +1258,20 @@ cmd_install() {
         fi
         head_ "would also"
         case "$(hook_kind)" in
-            ours)   say "leave $BEFORE_INIT as it is (already ours)" ;;
+            ours)   say "rewrite $BEFORE_INIT (already ours)" ;;
             merged) say "leave $BEFORE_INIT alone (yours, and it already empties DOCKER-USER)" ;;
             custom) warn "REFUSE: $BEFORE_INIT is customised and does not empty DOCKER-USER" ;;
             *)      say "write $BEFORE_INIT  (required: without it the SECOND"
                     say "  'ufw reload' after install breaks the firewall)" ;;
         esac
         [ "$selfheal" -eq 1 ] \
-            && say "install and enable ufw-docker-selfheal.service" \
+            && say "install and enable ufw-containers-selfheal.service" \
             || say "NOT install the self-heal service (--no-selfheal)"
+        local old; old="$(old_name_leftovers)"
+        if [ -n "$old" ]; then
+            say "move these from the old name, ufw-docker, to ufw-containers:"
+            printf '%s\n' "$old" | sed 's/^/      /'
+        fi
         say "back up the rules file(s), then run 'ufw reload'"
         say "verify, and roll the stanza back out again if ufw came up unhealthy"
         head_ "result"
@@ -1185,7 +1284,7 @@ cmd_install() {
     install_hook || die "cannot proceed without the before.init hook — see above"
     ok "before.init hook installed (required for reload safety)"
 
-    cp -a $AFTER4  "$AFTER4.ufw-docker-bak-$(date +%Y%m%d%H%M%S)"
+    cp -a $AFTER4  "$AFTER4.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
     strip_stanza $AFTER4
     if [ -n "$s4" ]; then
         printf '%s\n' "$s4" >> $AFTER4
@@ -1193,29 +1292,40 @@ cmd_install() {
     fi
 
     if [ -n "$s6" ]; then
-        cp -a $AFTER6 "$AFTER6.ufw-docker-bak-$(date +%Y%m%d%H%M%S)"
+        cp -a $AFTER6 "$AFTER6.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
         strip_stanza $AFTER6
         printf '%s\n' "$s6" >> $AFTER6
         ok "IPv6 stanza written to after6.rules"; wrote=1
+    elif grep -qs '^# BEGIN DOCKER-UFW$' "$AFTER6"; then
+        # Docker has no v6 networks now, but a 1.x stanza from when it did
+        # would bring the old chain back at every reload.
+        cp -a "$AFTER6" "$AFTER6.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
+        strip_stanza "$AFTER6"
+        ok "old IPv6 stanza removed (Docker has no IPv6 networks)"
     fi
 
     [ "$wrote" -eq 1 ] || die "no Docker subnets found — nothing to wire"
 
-    prune_backups $AFTER4.ufw-docker-bak-
-    prune_backups $AFTER6.ufw-docker-bak-
+    prune_backups $AFTER4.ufw-containers-bak-
+    prune_backups $AFTER6.ufw-containers-bak-
 
+    retire_old_binary
+    # Even with --no-selfheal: the old unit calls the old name, which no
+    # longer runs anything.
+    remove_old_selfheal
     if [ "$selfheal" -eq 1 ]; then
         install_selfheal
     else
         warn "self-heal service NOT installed (--no-selfheal)"
         say "  if ufw ever comes up without its SSH rule, this host will need"
-        say "  console access to recover. 'ufw-docker install' restores it."
+        say "  console access to recover. 'ufw-containers install' restores it."
     fi
 
     head_ "applying"
     if ! ufw reload 2>&1 | sed 's/^/  /'; then
         : # ufw's exit code is unreliable through the pipe; the health check below decides
     fi
+    drop_old_chain
 
     # Verify, and ROLL BACK if we broke it.
     #
@@ -1237,13 +1347,23 @@ cmd_install() {
         if ufw status 2>/dev/null | grep -q 'Status: active'; then
             ok "rolled back; ufw is active again with your rules"
         else
-            bad "rollback did not restore ufw — run: ufw-docker rescue"
+            bad "rollback did not restore ufw — run: ufw-containers rescue"
         fi
         return 1
     fi
 
     audit "install complete and verified (version $VERSION)"
     cmd_status
+}
+
+# The original before.init, saved under whichever name this tool had then.
+restore_hook_backup() {
+    local b
+    for b in "$BEFORE_INIT.ufw-containers-backup" "$BEFORE_INIT.ufw-docker-backup"; do
+        [ -f "$b" ] || continue
+        mv "$b" "$BEFORE_INIT" && chmod 0640 "$BEFORE_INIT" && return 0
+    done
+    return 1
 }
 
 cmd_remove() {
@@ -1271,14 +1391,14 @@ cmd_remove() {
     [ "$purge" -eq 1 ] && [ "$force" -eq 0 ] \
         && die "--purge deletes this binary; pass --force as well"
 
-    head_ "ufw-docker remove"
+    head_ "ufw-containers remove"
 
     # Show the consequence BEFORE asking, not after. The dangerous part of this
     # operation is not the files it deletes -- it is that the operator's DENY
     # rules quietly stop protecting container ports while `ufw status` keeps
     # printing them unchanged.
     say "WOULD REMOVE:"
-    say "  - the DOCKER-UFW stanza from after.rules / after6.rules"
+    say "  - the UFW-CONTAINERS stanza from after.rules / after6.rules"
     if [ "$(hook_kind)" = ours ]; then
         say "  - our before.init hook (the original is restored if there was one)"
     fi
@@ -1286,7 +1406,7 @@ cmd_remove() {
     say "  - every DOCKER-USER rule, leaving Docker's own single RETURN"
     say ""
     local nbak nsnap
-    nbak=$(ls -1 $UFW_DIR/after*.rules.ufw-docker-bak-* 2>/dev/null | wc -l)
+    nbak=$(ls -1 $UFW_DIR/after*.rules.ufw-containers-bak-* $UFW_DIR/after*.rules.ufw-docker-bak-* 2>/dev/null | wc -l)
     nsnap=$(ls -1d /var/backups/ufw-rescue-* 2>/dev/null | wc -l)
 
     if [ "$wipe" -eq 1 ]; then
@@ -1327,13 +1447,13 @@ cmd_remove() {
     if [ "$force" -eq 0 ]; then
         say "nothing has been changed."
         say "re-run with --force to go ahead:"
-        say "    sudo ufw-docker remove --force"
+        say "    sudo ufw-containers remove --force"
         return 0
     fi
 
     # Back up BEFORE modifying, exactly as install does. Without this, a bad
     # strip would leave no way back to the working after.rules.
-    local keep; keep="$AFTER4.ufw-docker-bak-$(date +%Y%m%d%H%M%S)"
+    local keep; keep="$AFTER4.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
     cp -a $AFTER4 "$keep"
     say "backed up after.rules -> $(basename "$keep")"
 
@@ -1347,9 +1467,7 @@ cmd_remove() {
     # old backup, nor deleted for mentioning this tool.
     if [ "$(hook_kind)" != ours ]; then
         say "before.init is not ours; left alone"
-    elif [ -f "$BEFORE_INIT.ufw-docker-backup" ]; then
-        mv "$BEFORE_INIT.ufw-docker-backup" "$BEFORE_INIT"
-        chmod 0640 "$BEFORE_INIT"
+    elif restore_hook_backup; then
         ok "before.init restored to its original"
     else
         rm -f "$BEFORE_INIT"
@@ -1368,7 +1486,7 @@ cmd_remove() {
     if [ "$wipe" -eq 1 ]; then
         # Everything except the backup this run just took.
         local n=0
-        for f in $UFW_DIR/after*.rules.ufw-docker-bak-*; do
+        for f in $UFW_DIR/after*.rules.ufw-containers-bak-* $UFW_DIR/after*.rules.ufw-docker-bak-*; do
             [ -e "$f" ] || continue
             [ "$f" = "$keep" ] && continue
             rm -f "$f" && n=$((n + 1))
@@ -1389,6 +1507,7 @@ cmd_remove() {
         # the interpreter read garbage off the freed inode. Deferring to exit
         # means every byte has already been read.
         PURGE_SELF="$(readlink -f "$0" 2>/dev/null || printf '%s' "$0")"
+        if old_binary_is_ours && old_binary_is_stub; then rm -f "$OLD_BIN"; fi
         trap 'rm -f "$PURGE_SELF"' EXIT
         warn "deleting $PURGE_SELF on exit — 'rescue' is no longer available here"
     else
@@ -1412,8 +1531,8 @@ cmd_selfheal() {
     #    which is also true of a healthy host that allows by interface. Rescue
     #    strips the stanza, so firing on a healthy host unfilters it.
     if ufw_rules_lost; then
-        logger -t ufw-docker-selfheal "ufw came up without its own rules at boot - running rescue"
-        cmd_rescue >/var/log/ufw-docker-selfheal.log 2>&1
+        logger -t ufw-containers-selfheal "ufw came up without its own rules at boot - running rescue"
+        cmd_rescue >/var/log/ufw-containers-selfheal.log 2>&1
         repaired=1
     fi
 
@@ -1422,10 +1541,10 @@ cmd_selfheal() {
     #    LOOKS fine -- ufw active, rules listed, nothing in any log. That is
     #    exactly what a future Docker flushing DOCKER-USER on startup would
     #    produce. A reload re-applies after.rules; no need for a full rescue.
-    if grep -q "$MARK_BEGIN" $AFTER4 2>/dev/null \
+    if has_stanza "$AFTER4" \
        && [ "$(iptables -S DOCKER-USER 2>/dev/null | grep -c 'ufw-user-input')" -eq 0 ]; then
-        logger -t ufw-docker-selfheal "stanza installed but DOCKER-USER unwired - reloading ufw"
-        ufw reload >>/var/log/ufw-docker-selfheal.log 2>&1
+        logger -t ufw-containers-selfheal "stanza installed but DOCKER-USER unwired - reloading ufw"
+        ufw reload >>/var/log/ufw-containers-selfheal.log 2>&1
         repaired=1
     fi
 
@@ -1443,13 +1562,13 @@ cmd_selfheal() {
     #    Deliberately NOT auto-reinstalling: if the stanza is what broke ufw,
     #    re-applying it every boot is a loop, and an unfiltered host that says
     #    so beats one that flaps.
-    if ! grep -q "$MARK_BEGIN" $AFTER4 2>/dev/null; then
+    if ! has_stanza "$AFTER4"; then
         if [ "$repaired" -eq 1 ]; then
-            logger -t ufw-docker-selfheal \
-                "RECOVERED but UNWIRED: ufw rules no longer affect Docker ports - run 'ufw-docker install'"
+            logger -t ufw-containers-selfheal \
+                "RECOVERED but UNWIRED: ufw rules no longer affect Docker ports - run 'ufw-containers install'"
         else
-            logger -t ufw-docker-selfheal \
-                "UNWIRED: ufw is healthy but the stanza is GONE - Docker ports are unfiltered - run 'ufw-docker install'"
+            logger -t ufw-containers-selfheal \
+                "UNWIRED: ufw is healthy but the stanza is GONE - Docker ports are unfiltered - run 'ufw-containers install'"
         fi
         return 0
     fi
@@ -1457,12 +1576,12 @@ cmd_selfheal() {
     # 4. Reachability. The stanza can be present and correct in a chain that
     #    nothing jumps to; see forward_reaches_docker_user.
     if ! forward_reaches_docker_user iptables; then
-        logger -t ufw-docker-selfheal \
+        logger -t ufw-containers-selfheal \
             "UNREACHABLE: FORWARD does not jump to DOCKER-USER - the stanza is in an orphaned chain and nothing is filtered"
         return 0
     fi
 
-    [ "$repaired" -eq 0 ] && logger -t ufw-docker-selfheal "ufw healthy at boot"
+    [ "$repaired" -eq 0 ] && logger -t ufw-containers-selfheal "ufw healthy at boot"
     return 0
 }
 
@@ -1538,7 +1657,7 @@ EOF
 # cannot target. They are listed separately, with deliberately different
 # words from the preflight's.
 #
-# "Not governed by ufw-docker" is the accurate phrase, and it is NOT
+# "Not governed by ufw-containers" is the accurate phrase, and it is NOT
 # "unsupported". Host-network containers traverse INPUT like any host service,
 # so ordinary ufw rules already govern them correctly. Spending the word
 # "unsupported" on something that works fine is how it stops being read in the
@@ -1581,7 +1700,7 @@ cmd_containers() {
 
     local hostnet; hostnet="$(host_net_containers)"
     if [ -n "$hostnet" ]; then
-        head_ "on the HOST network — not governed by ufw-docker"
+        head_ "on the HOST network — not governed by ufw-containers"
         printf '%s\n' "$hostnet" | sed 's/^/    /'
         say ""
         say "These share the host's network namespace, so they have no address of"
@@ -1722,14 +1841,14 @@ cmd_status() {
 
     local logc; logc=$(iptables -S 2>/dev/null | grep -cE '^-N ufw.*logging') || true
     [ "${logc:-0}" -ge 9 ] && st ufw-chains ok "ufw chains complete ($logc logging chains)" \
-        || { st ufw-chains bad "ufw is half-built ($logc logging chains) — run ufw-docker rescue"; rc=1; }
+        || { st ufw-chains bad "ufw is half-built ($logc logging chains) — run ufw-containers rescue"; rc=1; }
 
     # B6: a blanket SSH accept an old `rescue` left in INPUT is a standing
     # exposure nobody chose, and nothing used to mention it.
     local stray; stray="$(stray_ssh_accept)"
     [ -n "$stray" ] && st stray-ssh-accept warn \
         "a blanket SSH ACCEPT sits directly in INPUT, outside ufw's chains:" \
-        "$(printf '%s\n' "$stray"; printf 'an older ufw-docker rescue inserted this and left it.\nIf you did not intend SSH open to the world, remove it with:\n  iptables -D INPUT <the rule above, with -D in place of -A>\n')"
+        "$(printf '%s\n' "$stray"; printf 'an older ufw-containers rescue inserted this and left it.\nIf you did not intend SSH open to the world, remove it with:\n  iptables -D INPUT <the rule above, with -D in place of -A>\n')"
 
     detect_ssh_ports
     local sshp; sshp="$(printf '%s' "$SSH_PORTS" | tr '\n' ' ')"
@@ -1737,7 +1856,7 @@ cmd_status() {
     case "$(ssh_access)" in
         ok) st ssh-rule ok "SSH rule present (port $sshp)" ;;
         lost)
-            st ssh-rule bad "ufw's SSH rule is in user.rules but NOT in the live firewall (port $sshp) — run ufw-docker rescue NOW"
+            st ssh-rule bad "ufw's SSH rule is in user.rules but NOT in the live firewall (port $sshp) — run ufw-containers rescue NOW"
             rc=1 ;;
         # Not rc=1, and no mention of rescue: it restores rules, and there is
         # none to restore. On a console- or overlay-only host this is correct.
@@ -1750,11 +1869,11 @@ cmd_status() {
     # install, or straight after remove. Reporting the absent hook as a fault
     # there made `remove` exit non-zero, which is wrong and made the tool look
     # broken when it had just done exactly what was asked.
-    grep -q "$MARK_BEGIN" "$AFTER4" 2>/dev/null && ST_INSTALLED=1
+    has_stanza "$AFTER4" && ST_INSTALLED=1
 
     if [ "$ST_INSTALLED" -eq 0 ]; then
-        st installed info "ufw-docker: NOT installed (ufw rules do not affect Docker ports)"
-        if [ "$as_json" -eq 1 ]; then render_json "$rc"; else head_ "ufw-docker status"; render_text; fi
+        st installed info "ufw-containers: NOT installed (ufw rules do not affect Docker ports)"
+        if [ "$as_json" -eq 1 ]; then render_json "$rc"; else head_ "ufw-containers status"; render_text; fi
         return $rc
     fi
 
@@ -1769,9 +1888,9 @@ cmd_status() {
     # that matters, since a stanza written by an older version is exactly what a
     # confusing bug report looks like.
     local wired_v
-    wired_v="$(grep -oE 'Managed by ufw-docker [0-9][^.]*\.[0-9]+\.[0-9]+' "$AFTER4" 2>/dev/null | awk '{print $4}' | head -1)"
+    wired_v="$(grep -oE 'Managed by ufw-(containers|docker) [0-9][^.]*\.[0-9]+\.[0-9]+' "$AFTER4" 2>/dev/null | awk '{print $4}' | head -1)"
     if [ -n "$wired_v" ] && [ "$wired_v" != "$VERSION" ]; then
-        st version warn "wired by ufw-docker $wired_v, but this binary is $VERSION — re-run install"
+        st version warn "wired by version $wired_v, but this binary is $VERSION — re-run install"
     else
         st version info "version $VERSION${wired_v:+ (stanza matches)}"
     fi
@@ -1796,10 +1915,14 @@ cmd_status() {
     # /usr/local/sbin: unit `failed`, DOCKER-USER left at 0 jumps, status all
     # green. That is the same shape as the two false greens fixed before it --
     # a health report that is cheerful about a mechanism that cannot run.
+    if [ -f "$OLD_SELFHEAL_UNIT" ]; then
+        st selfheal-old warn "the boot-time repair unit still has this tool's old name (ufw-docker-selfheal)" \
+            "It calls a binary that may be gone. Re-run install, which replaces it."
+    fi
     if [ -f "$SELFHEAL_UNIT" ]; then
         local sh_bin sh_en
         sh_bin="$(selfheal_execstart)"
-        sh_en="$(systemctl is-enabled ufw-docker-selfheal.service 2>/dev/null || true)"
+        sh_en="$(systemctl is-enabled ufw-containers-selfheal.service 2>/dev/null || true)"
         if [ -n "$sh_bin" ] && [ ! -x "$sh_bin" ]; then
             st selfheal bad \
                 "the self-heal unit calls $sh_bin, which is NOT executable — it fails at EVERY boot" \
@@ -1809,18 +1932,18 @@ cmd_status() {
         elif [ "$sh_en" != enabled ]; then
             st selfheal bad \
                 "the self-heal unit is installed but NOT enabled (${sh_en:-unknown}) — it will not run at boot" \
-                "Enable it, or remove it with 'ufw-docker install --no-selfheal' so nothing
+                "Enable it, or remove it with 'ufw-containers install --no-selfheal' so nothing
     implies a recovery that is not there:
-    sudo systemctl enable ufw-docker-selfheal.service"
+    sudo systemctl enable ufw-containers-selfheal.service"
             rc=1
-        elif systemctl is-failed --quiet ufw-docker-selfheal.service 2>/dev/null; then
+        elif systemctl is-failed --quiet ufw-containers-selfheal.service 2>/dev/null; then
             st selfheal warn \
                 "the self-heal unit is in a FAILED state — its last run did not complete" \
-                "journalctl -u ufw-docker-selfheal.service -b"
+                "journalctl -u ufw-containers-selfheal.service -b"
         else
             st selfheal ok "self-heal unit enabled, and $sh_bin is executable"
         fi
-    else
+    elif [ ! -f "$OLD_SELFHEAL_UNIT" ]; then
         st selfheal info \
             "no self-heal unit — nothing repairs this host unattended (re-run install without --no-selfheal to add it)"
     fi
@@ -1830,10 +1953,10 @@ cmd_status() {
     # `ufw logging on|off` without re-running install. Silent drift in a logging
     # setting is how an audit trail quietly stops existing.
     local we_log=0
-    grep -q -- '--log-prefix "\[UFW DOCKER BLOCK\] "' "$AFTER4" 2>/dev/null && we_log=1
+    grep -qE -- '--log-prefix "\[UFW (CONTAINER|DOCKER) BLOCK\] "' "$AFTER4" 2>/dev/null && we_log=1
     if ufw_logging_on; then
         [ "$we_log" -eq 1 ] \
-            && st logging ok "blocked container traffic is logged ([UFW DOCKER BLOCK])" \
+            && st logging ok "blocked container traffic is logged ($(grep -oE 'UFW (CONTAINER|DOCKER) BLOCK' "$AFTER4" | head -1))" \
             || st logging warn "ufw logging is ON but ours is OFF — re-run install to match"
     else
         [ "$we_log" -eq 1 ] \
@@ -1867,7 +1990,7 @@ cmd_status() {
     drift="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have") 2>/dev/null)"
     if [ -n "$drift" ]; then
         st subnet-drift bad "SUBNET DRIFT — Docker networks not covered by the installed stanza:" \
-            "$(printf '%s\n' "$drift"; printf 'traffic to these is filtered by nothing. Re-run: ufw-docker install\n')"
+            "$(printf '%s\n' "$drift"; printf 'traffic to these is filtered by nothing. Re-run: ufw-containers install\n')"
         rc=1
     else
         st subnet-drift ok "all Docker IPv4 subnets are covered"
@@ -1877,12 +2000,12 @@ cmd_status() {
         "stanza covers subnets Docker no longer has (harmless): $(echo "$stale" | tr '\n' ' ')"
 
     # A count only -- the full list floods `status` on a host with many
-    # containers (15 on the development box). `ufw-docker containers` lists them.
+    # containers (15 on the development box). `ufw-containers containers` lists them.
     local ntot nstat
     ntot=$(docker ps -q 2>/dev/null | wc -l)
     nstat=$(container_rows | grep -c 'static') || true
     [ "${ntot:-0}" -gt 0 ] && st containers info \
-        "containers: $ntot running, ${nstat:-0} with a static address  ('ufw-docker containers' to list)"
+        "containers: $ntot running, ${nstat:-0} with a static address  ('ufw-containers containers' to list)"
 
     if [ "$(ufw_default_incoming)" = allow ]; then
         st default-allow warn \
@@ -1985,7 +2108,7 @@ against uptime."
     after6.rules, so our IPv6 stanza is dead text and v6 INTO CONTAINERS IS UNFILTERED" \
                 "Re-running install will not fix this; ufw has to be doing v6 first:
     sudo sed -i 's/^IPV6=.*/IPV6=yes/' $UFW_DEFAULTS
-    sudo ufw reload && sudo ufw-docker install"
+    sudo ufw reload && sudo ufw-containers install"
             rc=1
         elif [ "${j6:-0}" -gt 0 ]; then
             st wired-v6 ok "IPv6 wired ($j6 jumps into ufw6-user-input)"
@@ -2004,7 +2127,7 @@ against uptime."
     if [ "$as_json" -eq 1 ]; then
         render_json "$rc"
     else
-        head_ "ufw-docker status"
+        head_ "ufw-containers status"
         render_text
     fi
     return $rc
@@ -2071,7 +2194,7 @@ cmd_rescue() {
     BACKUP="/var/backups/ufw-rescue-${STAMP}"
     mkdir -p "$BACKUP"
 
-    head_ "ufw-docker rescue (${MODE})"
+    head_ "ufw-containers rescue (${MODE})"
     say "forensic snapshot: $BACKUP"
     iptables-save  > "$BACKUP/iptables.v4"  2>/dev/null
     ip6tables-save > "$BACKUP/iptables.v6"  2>/dev/null
@@ -2102,7 +2225,7 @@ cmd_rescue() {
         warn "could not determine the SSH port from systemd, sshd -T or the"
         warn "listening sockets. ASSUMING 22 — if sshd is on another port,"
         warn "this rescue will not restore access to it. Check before relying"
-        warn "on this, and use 'ufw-docker rescue --open' if you are locked out."
+        warn "on this, and use 'ufw-containers rescue --open' if you are locked out."
     fi
     say "sshd port(s): $(echo "$SSH_PORTS" | tr '\n' ' ') (from: $SSH_SRC)"
 
@@ -2140,7 +2263,7 @@ cmd_rescue() {
             warn "  NOT inventing one. If ufw never allowed $port, opening it now"
             warn "  would grant access that never existed rather than restore it."
             warn "  If you are locked out and want the firewall down:"
-            warn "      ufw-docker rescue --open"
+            warn "      ufw-containers rescue --open"
         fi
     done
 
@@ -2151,17 +2274,17 @@ cmd_rescue() {
         ufw --force disable >/dev/null 2>&1 && unreplay_ssh
         for t in INPUT FORWARD OUTPUT; do iptables -P "$t" ACCEPT 2>/dev/null; done
         ok "ufw disabled; INPUT/FORWARD/OUTPUT policies set to ACCEPT"
-        warn "THIS HOST IS NOW UNFILTERED. Re-run 'ufw-docker rescue' without --open"
+        warn "THIS HOST IS NOW UNFILTERED. Re-run 'ufw-containers rescue' without --open"
         warn "once you have access, to rebuild a working firewall."
         return 0
     fi
 
     # ── 2. remove our Docker stanza ────────────────────────────────────────────
-    head_ "2. removing the DOCKER-UFW stanza"
+    head_ "2. removing the UFW-CONTAINERS stanza"
     for f in $AFTER4 $AFTER6; do
         [ -f "$f" ] || continue
-        if grep -qF 'BEGIN DOCKER-UFW' "$f" 2>/dev/null; then
-            sed -i '/# BEGIN DOCKER-UFW/,/# END DOCKER-UFW/d' "$f"
+        if has_stanza "$f"; then
+            strip_stanza "$f"
             ok "stripped from $f"
         else
             say "not present in $f"
@@ -2309,7 +2432,7 @@ cmd_rescue() {
             say  "  If you expect ufw to allow port $port, add the rule you meant:"
             say  "      ufw allow from <your-ip> to any port $port proto tcp"
         done
-        say  "  If you are locked out right now:  ufw-docker rescue --open" ;;
+        say  "  If you are locked out right now:  ufw-containers rescue --open" ;;
     esac
 
     head_ "result"
@@ -2317,7 +2440,7 @@ cmd_rescue() {
         ok "firewall restored and verified"
     else
         bad "restore incomplete — SSH should still work, but check the above"
-        say "if you are still locked out, run: ufw-docker rescue --open"
+        say "if you are still locked out, run: ufw-containers rescue --open"
     fi
     say "snapshot of the broken state kept at: $BACKUP"
     audit "rescue finished rc=$RC (snapshot $BACKUP)"
@@ -2340,7 +2463,7 @@ derive_ufw_paths
 # writing it first would have meant writing it twice.
 #
 # Routed from the DISPATCHER rather than from inside each cmd_*, so that
-# `ufw-docker remove --help` works without sudo. Those functions call
+# `ufw-containers remove --help` works without sudo. Those functions call
 # require_root before they parse anything, and refusing to explain a flag
 # until you are root is a small, daily, pointless obstruction.
 #
@@ -2355,12 +2478,16 @@ wants_help() {
 subcmd_help() {
     case "$1" in
     install) cat <<'H'
-ufw-docker install [--dry-run] [--no-selfheal] [--unsupported --force]
+ufw-containers install [--dry-run] [--no-selfheal] [--unsupported --force]
 
   Wire ufw into Docker's DOCKER-USER chain so plain `ufw allow` and `ufw deny`
   govern Docker-published ports. Idempotent: re-running strips our own stanza
   and rewrites it, which is how you pick up new Docker subnets or a new
   version of this tool.
+
+  On a host set up by 1.x, when this tool was called ufw-docker, install also
+  moves everything to the new name: binary, stanza, hook, chain and self-heal
+  unit. Your ufw rules are not touched. --dry-run lists what it found.
 
   --dry-run, -n   Print the exact stanza that would be written, the hook and
                   self-heal intentions, and the preflight verdict. Changes
@@ -2385,7 +2512,7 @@ ufw-docker install [--dry-run] [--no-selfheal] [--unsupported --force]
 H
     ;;
     remove) cat <<'H'
-ufw-docker remove [--force] [--include-backups] [--purge]
+ufw-containers remove [--force] [--include-backups] [--purge]
 
   Undo the install. WITHOUT --force this only PREVIEWS -- it prints what would
   be removed and what would be left, and changes nothing.
@@ -2408,7 +2535,7 @@ ufw-docker remove [--force] [--include-backups] [--purge]
 H
     ;;
     status) cat <<'H'
-ufw-docker status [--rules] [--counters] [--json]
+ufw-containers status [--rules] [--counters] [--json]
 
   Report what is wired and whether it is healthy. EXIT 1 MEANS NEEDS
   ATTENTION, so this is usable straight from cron or a monitoring check.
@@ -2433,7 +2560,7 @@ ufw-docker status [--rules] [--counters] [--json]
 H
     ;;
     rescue) cat <<'H'
-ufw-docker rescue [--open]
+ufw-containers rescue [--open]
 
   Recover a firewall that is in a bad state. Restores SSH FIRST, before
   touching anything else, then unwinds our stanza, returns DOCKER-USER to
@@ -2451,7 +2578,7 @@ ufw-docker rescue [--open]
 H
     ;;
     containers) cat <<'H'
-ufw-docker containers
+ufw-containers containers
 
   List running containers with the address and kind you need in order to write
   a per-container rule:
@@ -2471,7 +2598,7 @@ ufw-docker containers
 H
     ;;
     platforms) cat <<'H'
-ufw-docker platforms
+ufw-containers platforms
 
   Print the supported-platform matrix, and say where this host sits in it.
 
@@ -2486,7 +2613,7 @@ ufw-docker platforms
 H
     ;;
     selfheal) cat <<'H'
-ufw-docker selfheal
+ufw-containers selfheal
 
   Check the wiring and repair it if it is broken. This is what the boot-time
   systemd unit runs. Running it by hand is safe, and does nothing at all on a
@@ -2510,7 +2637,7 @@ case "${1:-}" in
     selfheal) shift; wants_help "$@" && { subcmd_help selfheal; exit 0; }; cmd_selfheal "$@" ;;
     containers) shift; wants_help "$@" && { subcmd_help containers; exit 0; }; cmd_containers "$@" ;;
     platforms) shift; wants_help "$@" && { subcmd_help platforms; exit 0; }; cmd_platforms "$@" ;;
-    --version|-V|version) printf 'ufw-docker %s\n' "$VERSION" ;;
+    --version|-V|version) printf 'ufw-containers %s\n' "$VERSION" ;;
     # Usage is the header comment, printed up to the first blank line. Ranged by
     # marker rather than by line number: a hardcoded '2,14p' silently truncates
     # the moment a subcommand is added, which it did.

@@ -17,7 +17,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 # shellcheck disable=SC1090
-source <(sed -n '/^ssh_rules_in() {/,/^}/p; /^ssh_permits_in() {/,/^}/p' "${1:-$REPO/ufw-docker}")
+source <(sed -n '/^ssh_rules_in() {/,/^}/p; /^ssh_permits_in() {/,/^}/p' "${1:-$REPO/ufw-containers}")
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fail=0

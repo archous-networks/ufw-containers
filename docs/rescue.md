@@ -1,11 +1,11 @@
-# `ufw-docker rescue`
+# `ufw-containers rescue`
 
 The break-glass path. Gets you back into a host whose firewall came up wrong, then
 rebuilds ufw from its own configuration.
 
 ```bash
-sudo ufw-docker rescue            # restore
-sudo ufw-docker rescue --open     # last resort: firewall OFF
+sudo ufw-containers rescue            # restore
+sudo ufw-containers rescue --open     # last resort: firewall OFF
 ```
 
 ## The invariant

@@ -30,7 +30,7 @@ Two symptoms, deliberately narrow:
 
 | Symptom | Meaning | Action |
 |---|---|---|
-| rules in `user.rules` that are not in the live firewall: all of them, or the SSH one | ufw came up half-built; host unreachable | `ufw-docker rescue` |
+| rules in `user.rules` that are not in the live firewall: all of them, or the SSH one | ufw came up half-built; host unreachable | `ufw-containers rescue` |
 | stanza installed but `DOCKER-USER` has no jumps | container ports unfiltered while everything *looks* fine | `ufw reload` |
 
 The second is the canary for a future Docker that flushes `DOCKER-USER` on startup instead
@@ -46,22 +46,22 @@ is a working ufw, not a wired one — so after a repair the host is reachable bu
 **unfiltered**. The unit says so:
 
 ```
-RECOVERED but UNWIRED: ufw rules no longer affect Docker ports - run 'ufw-docker install'
+RECOVERED but UNWIRED: ufw rules no longer affect Docker ports - run 'ufw-containers install'
 ```
 
 Auto-reinstalling would be a loop if the stanza is what broke ufw in the first place. An
 unfiltered host that says so beats one that flaps.
 
 **It cannot run at all if the binary it names is not there.** `ExecStart` is
-`/usr/local/sbin/ufw-docker selfheal`, which is where the documented install puts the
+`/usr/local/sbin/ufw-containers selfheal`, which is where the documented install puts the
 tool — but a host wired from a clone, or one where the binary was later moved, has a unit
 that fails at every boot. `install` warns about that, once; **`status` now checks it on
 every run**, and grades it red:
 
 ```
-the self-heal unit calls /usr/local/sbin/ufw-docker, which is NOT executable — it fails at EVERY boot
+the self-heal unit calls /usr/local/sbin/ufw-containers, which is NOT executable — it fails at EVERY boot
     Nothing repairs this host unattended. Put the tool where the unit expects it:
-    sudo install -m 0755 ./ufw-docker /usr/local/sbin/ufw-docker
+    sudo install -m 0755 ./ufw-containers /usr/local/sbin/ufw-containers
 ```
 
 A unit file present but **disabled** is graded the same way, for the same reason: the
@@ -77,11 +77,11 @@ was needed.
 ## Reading it
 
 ```bash
-journalctl -t ufw-docker-selfheal          # what it decided
-cat /var/log/ufw-docker-selfheal.log       # what a repair actually did
+journalctl -t ufw-containers-selfheal          # what it decided
+cat /var/log/ufw-containers-selfheal.log       # what a repair actually did
 ```
 
-The logic is `ufw-docker selfheal`, a normal subcommand, not a shell one-liner inside
+The logic is `ufw-containers selfheal`, a normal subcommand, not a shell one-liner inside
 `ExecStart` — so it can be read, tested and fixed like anything else. Run it by hand with
 `SELFHEAL_DELAY=0` to skip the boot wait.
 
@@ -95,13 +95,13 @@ The logic is `ufw-docker selfheal`, a normal subcommand, not a shell one-liner i
 
   ```
   17:43:42  DOCKER-USER emptied after ufw applied the stanza
-  17:43:42  ufw-docker-selfheal starts (sleeps 20s)
+  17:43:42  ufw-containers-selfheal starts (sleeps 20s)
   17:44:02  "stanza installed but DOCKER-USER unwired - reloading ufw"
   17:44:06  finished — jumps: 3, status healthy
   ```
 
   Driven by `tests/cold-boot-check.sh`, which installs a one-shot unit ordered
-  `After=docker.service Before=ufw-docker-selfheal.service` to recreate the ordering a
+  `After=docker.service Before=ufw-containers-selfheal.service` to recreate the ordering a
   late-starting Docker daemon produces.
 
 - **the same thing, per push, on every distro in the matrix.** `tests/leg-coldboot.sh`

@@ -2,7 +2,7 @@ name: release
 
 # WHY RELEASES EXIST HERE AT ALL
 #
-# The README used to tell people to curl `ufw-docker` from the tip of main.
+# The README used to tell people to curl `ufw-containers` from the tip of main.
 # That means a customer installing during a push gets an arbitrary
 # intermediate commit -- possibly one between "stanza written" and "stanza
 # verified" -- on a tool that rewrites their firewall. A release is a fixed
@@ -66,7 +66,11 @@ jobs:
         # provenance -- only a signature would -- but it does let them verify
         # that what they fetched is what we published, and it costs nothing.
         run: |
-          sha256sum ufw-docker > SHA256SUMS
+          # Also published under the name it had before 2.0.0: GitHub redirects
+          # a renamed repository, not a renamed file, so existing install links
+          # would 404. Same bytes; `install` moves it to the new name.
+          cp ufw-containers ufw-docker
+          sha256sum ufw-containers ufw-docker > SHA256SUMS
           cat SHA256SUMS
 
       - name: Release notes
@@ -78,9 +82,9 @@ jobs:
           ## Install
 
           \`\`\`bash
-          curl -fsSL https://github.com/$REPO/releases/download/$TAG/ufw-docker \\
-            | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
-          sudo ufw-docker install
+          curl -fsSL https://github.com/$REPO/releases/download/$TAG/ufw-containers \\
+            | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
+          sudo ufw-containers install
           \`\`\`
 
           ### Verify first
@@ -89,21 +93,27 @@ jobs:
           exactly the pattern to be suspicious of.
 
           \`\`\`bash
-          curl -fsSLO https://github.com/$REPO/releases/download/$TAG/ufw-docker
+          curl -fsSLO https://github.com/$REPO/releases/download/$TAG/ufw-containers
           curl -fsSLO https://github.com/$REPO/releases/download/$TAG/SHA256SUMS
-          sha256sum -c SHA256SUMS
-          less ufw-docker
+          sha256sum -c --ignore-missing SHA256SUMS
+          less ufw-containers
           \`\`\`
 
           A checksum proves you got the bytes we published. It does **not** prove who
           published them — only a signature would, and there is not one yet.
+
+          ### Upgrading from 1.x, when this was called ufw-docker
+
+          The same commands. \`install\` moves the host to the new name and leaves your ufw
+          rules alone; add \`--dry-run\` to see what it will change. What was renamed:
+          [docs/operations.md](https://github.com/$REPO/blob/$TAG/docs/operations.md#upgrading-from-ufw-docker-1x).
 
           ### Before you install
 
           Every CI leg was green for this tag, including iptables-legacy.
           \`install\` **refuses** platforms nothing has proven it on — see
           [docs/supported.md](https://github.com/$REPO/blob/$TAG/docs/supported.md),
-          or run \`ufw-docker platforms\`.
+          or run \`ufw-containers platforms\`.
           EOF
           sed -i 's/^          //' NOTES.md
           cat NOTES.md
@@ -118,4 +128,4 @@ jobs:
           else
             gh release create "$TAG" --title "$TAG" --notes-file NOTES.md
           fi
-          gh release upload "$TAG" ufw-docker SHA256SUMS --clobber
+          gh release upload "$TAG" ufw-containers ufw-docker SHA256SUMS --clobber

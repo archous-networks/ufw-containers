@@ -40,7 +40,7 @@ with that rule actually applying to Docker-published ports instead of silently d
 nothing. See [architecture.md](architecture.md).
 
 So the firewall is not an alternative to the WAF. **It is the precondition for the WAF
-not being theatre.** This is the strongest single argument for `ufw-docker` in front of
+not being theatre.** This is the strongest single argument for `ufw-containers` in front of
 anything edge-proxied.
 
 ## Three layers, and the labels matter
@@ -48,7 +48,7 @@ anything edge-proxied.
 | | what it is | what it does |
 |---|---|---|
 | patching the vulnerable component | **remediation** | the bug is gone |
-| `ufw-docker` | **containment** | the vulnerable thing is not reachable |
+| `ufw-containers` | **containment** | the vulnerable thing is not reachable |
 | WAF | **compensating control** | filters known-bad shapes out of what must stay public |
 
 The failure mode is not using a WAF. It is **relabelling the third row as the first** —

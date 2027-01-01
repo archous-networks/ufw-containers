@@ -70,6 +70,6 @@ comments; it cannot tell that the lines sit under the right `case` branch.
 
 ## Removal
 
-`remove` restores the original from `/etc/ufw/before.init.ufw-docker-backup`. If there was
+`remove` restores the original from `/etc/ufw/before.init.ufw-containers-backup`. If there was
 no original — the file did not exist before — it deletes ours rather than leaving it
 behind. A `before.init` of your own is never overwritten or deleted.

@@ -31,12 +31,12 @@
 # The condition the unit actually exists for is: ufw applies the stanza, and
 # then something flushes DOCKER-USER AFTERWARDS -- which is what a Docker
 # daemon starting after ufw does. So this installs a one-shot saboteur unit
-# ordered After=docker.service and Before=ufw-docker-selfheal.service, which
+# ordered After=docker.service and Before=ufw-containers-selfheal.service, which
 # recreates exactly that ordering on the next boot.
 set -uo pipefail
 
-MARK=/var/lib/ufw-docker-coldboot-test
-SABOTEUR=/etc/systemd/system/ufw-docker-coldboot-saboteur.service
+MARK=/var/lib/ufw-containers-coldboot-test
+SABOTEUR=/etc/systemd/system/ufw-containers-coldboot-saboteur.service
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 [ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
@@ -61,7 +61,7 @@ arm)
   On the next boot your Docker-published ports are unfiltered for the few
   seconds between the saboteur running and the self-heal unit repairing it.
   If the unit does NOT repair it, they stay unfiltered until you run
-  'ufw-docker install' -- which is the finding this test exists to get.
+  'ufw-containers install' -- which is the finding this test exists to get.
 
   To cancel before rebooting:
       sudo $0 disarm
@@ -71,9 +71,9 @@ EOF
     read -r reply
     [ "$reply" = "break it" ] || { echo "  aborted; nothing changed"; exit 1; }
 
-    systemctl is-enabled ufw-docker-selfheal.service >/dev/null 2>&1 \
+    systemctl is-enabled ufw-containers-selfheal.service >/dev/null 2>&1 \
         || { echo "!! the self-heal unit is not enabled; nothing would repair this" >&2
-             echo "   run: sudo $REPO/ufw-docker install" >&2; exit 1; }
+             echo "   run: sudo $REPO/ufw-containers install" >&2; exit 1; }
 
     {
         echo "armed=$(date -u +%Y-%m-%dT%H:%M:%SZ)"
@@ -86,21 +86,21 @@ EOF
     # now instead would be undone by the reboot itself.
     cat > "$SABOTEUR" <<'UNIT'
 [Unit]
-Description=TEST ONLY - empty DOCKER-USER after ufw, to exercise ufw-docker-selfheal
+Description=TEST ONLY - empty DOCKER-USER after ufw, to exercise ufw-containers-selfheal
 After=ufw.service docker.service
-Before=ufw-docker-selfheal.service
+Before=ufw-containers-selfheal.service
 Wants=ufw.service docker.service
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
-ExecStart=/bin/sh -c 'for i in iptables ip6tables; do $i -F DOCKER-USER 2>/dev/null; $i -A DOCKER-USER -j RETURN 2>/dev/null; done; logger -t ufw-docker-coldboot "saboteur emptied DOCKER-USER"'
+ExecStart=/bin/sh -c 'for i in iptables ip6tables; do $i -F DOCKER-USER 2>/dev/null; $i -A DOCKER-USER -j RETURN 2>/dev/null; done; logger -t ufw-containers-coldboot "saboteur emptied DOCKER-USER"'
 
 [Install]
 WantedBy=multi-user.target
 UNIT
     systemctl daemon-reload 2>/dev/null
-    systemctl enable ufw-docker-coldboot-saboteur.service >/dev/null 2>&1 \
+    systemctl enable ufw-containers-coldboot-saboteur.service >/dev/null 2>&1 \
         || { echo "!! could not enable the saboteur unit" >&2; rm -f "$SABOTEUR"; exit 1; }
 
     echo "  saboteur installed: it will empty DOCKER-USER on the NEXT boot,"
@@ -130,24 +130,24 @@ verify)
     echo "jumps after boot: $jumps"
     echo
     echo "--- what the unit says it did ---"
-    systemctl status ufw-docker-selfheal.service --no-pager -l 2>&1 | sed 's/^/  /' | head -20
+    systemctl status ufw-containers-selfheal.service --no-pager -l 2>&1 | sed 's/^/  /' | head -20
     echo
-    # The RIGHT tag. cmd_selfheal logs as ufw-docker-selfheal, not ufw-docker,
+    # The RIGHT tag. cmd_selfheal logs as ufw-containers-selfheal, not ufw-containers,
     # and the first version of this script grepped the latter -- so it printed
     # "No entries" and hid the single piece of evidence that mattered.
     echo "--- saboteur ---"
-    journalctl -t ufw-docker-coldboot -b --no-pager 2>/dev/null | sed 's/^/  /'
+    journalctl -t ufw-containers-coldboot -b --no-pager 2>/dev/null | sed 's/^/  /'
     echo "--- self-heal ---"
-    heal="$(journalctl -t ufw-docker-selfheal -b --no-pager 2>/dev/null)"
+    heal="$(journalctl -t ufw-containers-selfheal -b --no-pager 2>/dev/null)"
     printf '%s\n' "$heal" | sed 's/^/  /'
     echo
 
     rc=0
     # Did the saboteur actually fire? If it did not, the test exercised
     # nothing and must NOT report success.
-    if ! journalctl -t ufw-docker-coldboot -b --no-pager 2>/dev/null | grep -q saboteur; then
+    if ! journalctl -t ufw-containers-coldboot -b --no-pager 2>/dev/null | grep -q saboteur; then
         echo "INCONCLUSIVE  the saboteur never ran, so nothing was broken to repair."
-        echo "              Not a pass. Check: systemctl status ufw-docker-coldboot-saboteur"
+        echo "              Not a pass. Check: systemctl status ufw-containers-coldboot-saboteur"
         rc=1
     elif printf '%s' "$heal" | grep -q 'healthy at boot'; then
         # This is the trap the first version of this script fell into.
@@ -166,15 +166,15 @@ verify)
         echo "PASS  DOCKER-USER is wired now (jumps: $jumps)"
     else
         echo "FAIL  DOCKER-USER is still empty — your container ports are UNFILTERED."
-        echo "      Repair with: sudo $REPO/ufw-docker install"
+        echo "      Repair with: sudo $REPO/ufw-containers install"
         rc=1
     fi
-    "$REPO/ufw-docker" status >/dev/null 2>&1 \
+    "$REPO/ufw-containers" status >/dev/null 2>&1 \
         && echo "PASS  status is healthy" \
-        || { echo "FAIL  status reports a problem — run: $REPO/ufw-docker status"; rc=1; }
+        || { echo "FAIL  status reports a problem — run: $REPO/ufw-containers status"; rc=1; }
     # ALWAYS remove the saboteur, pass or fail. A test fixture that survives
     # the test is a trap for the next boot.
-    systemctl disable ufw-docker-coldboot-saboteur.service >/dev/null 2>&1
+    systemctl disable ufw-containers-coldboot-saboteur.service >/dev/null 2>&1
     rm -f "$SABOTEUR"
     systemctl daemon-reload 2>/dev/null
     echo
@@ -184,7 +184,7 @@ verify)
     ;;
 
 disarm)
-    systemctl disable ufw-docker-coldboot-saboteur.service >/dev/null 2>&1
+    systemctl disable ufw-containers-coldboot-saboteur.service >/dev/null 2>&1
     rm -f "$SABOTEUR" "$MARK"
     systemctl daemon-reload 2>/dev/null
     echo "  disarmed; the next boot is a normal one."

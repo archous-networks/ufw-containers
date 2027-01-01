@@ -10,10 +10,10 @@
 #
 # Runs against temp files. Nothing here executes a hook or touches a firewall.
 #
-#   tests/before-init-selftest.sh [path/to/ufw-docker]
+#   tests/before-init-selftest.sh [path/to/ufw-containers]
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOOL="${1:-$REPO/ufw-docker}"
+TOOL="${1:-$REPO/ufw-containers}"
 # Up to the next function, not to the first `}`: install_hook carries a whole
 # script in a heredoc, which has a `}` in column one of its own.
 # shellcheck disable=SC1090
@@ -35,13 +35,13 @@ is "no file: install writes ours" accepted "$(try)"
 is "our own file" ours "$(hook_kind)"
 is "re-install over our own" accepted "$(try)"
 is "re-install does not back up OUR hook as the original" no \
-    "$([ -e "$BEFORE_INIT.ufw-docker-backup" ] && echo yes || echo no)"
+    "$([ -e "$BEFORE_INIT.ufw-containers-backup" ] && echo yes || echo no)"
 
 cp "$BEFORE_INIT_STOCK" "$BEFORE_INIT"
 is "ufw's template" stock "$(hook_kind)"
 is "ufw's template: replaced" accepted "$(try)"
 is "ufw's template: kept as the original" same \
-    "$(cmp -s "$BEFORE_INIT.ufw-docker-backup" "$BEFORE_INIT_STOCK" && echo same || echo different)"
+    "$(cmp -s "$BEFORE_INIT.ufw-containers-backup" "$BEFORE_INIT_STOCK" && echo same || echo different)"
 
 printf '#!/bin/sh\n# operator hook\n' > "$BEFORE_INIT"; chmod 0750 "$BEFORE_INIT"
 is "operator's file" custom "$(hook_kind)"
@@ -59,7 +59,7 @@ chmod 0640 "$BEFORE_INIT"
 is "not executable, so ufw would skip it: refused" refused "$(try)"
 
 # Mentioning it is not doing it.
-printf '#!/bin/sh\n# TODO ufw-docker: iptables -F DOCKER-USER\n' > "$BEFORE_INIT"
+printf '#!/bin/sh\n# TODO ufw-containers: iptables -F DOCKER-USER\n' > "$BEFORE_INIT"
 is "a commented-out flush does not count" custom "$(hook_kind)"
 
 [ "$fail" -eq 0 ] && echo "ok  before-init self-test: the instructions satisfy the check" || echo FAILED

@@ -3,7 +3,7 @@
 # These tests MUTATE THE LIVE FIREWALL of the machine they run on. Run them on a
 # disposable VM or in CI, never on anything you care about.
 #
-# teardown_file always runs `ufw-docker rescue`, so a failing test cannot leave the host
+# teardown_file always runs `ufw-containers rescue`, so a failing test cannot leave the host
 # unreachable -- that is the single most important property of this suite.
 
 REPO="${BATS_TEST_DIRNAME}/.."
@@ -189,7 +189,7 @@ host_backend() {
 # two disagreed: the suite would believe the host supported while `install`
 # refused it, and every reinstall would fail. One source of truth.
 host_supported() {
-    sudo "$REPO/ufw-docker" status --json 2>/dev/null \
+    sudo "$REPO/ufw-containers" status --json 2>/dev/null \
         | python3 -c 'import json,sys; sys.exit(0 if json.load(sys.stdin).get("supported") else 1)' 2>/dev/null
 }
 
@@ -206,7 +206,7 @@ reinstall() {
     # is the correct production behaviour and the tests above assert it.
     host_supported || force="--unsupported --force"
     # shellcheck disable=SC2086
-    out=$(sudo "$REPO/ufw-docker" install $force 2>&1); rc=$?
+    out=$(sudo "$REPO/ufw-containers" install $force 2>&1); rc=$?
     if [ $rc -ne 0 ]; then
         {
             echo "--- install exited $rc ---"
@@ -287,14 +287,26 @@ teardown() {
         rm -f "$sv" "$BATS_FILE_TMPDIR/restore-stanza"
         reinstall || true
     fi
+    # The rename test moves the new binary aside and plants the old one.
+    if [ -f "$BATS_FILE_TMPDIR/restore-new-binary" ]; then
+        local nb; nb="$(cat "$BATS_FILE_TMPDIR/restore-new-binary")"
+        sudo mv -f "$nb" /usr/local/sbin/ufw-containers
+        sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/restore-new-binary"
+        reinstall || true
+    fi
+    # A test that planted a 1.x binary at its own path (plant_old_binary).
+    if [ -f "$BATS_FILE_TMPDIR/remove-old-binary" ]; then
+        sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/remove-old-binary"
+        reinstall || true
+    fi
     # A test that repoints or disables the self-heal unit hands us the original
     # up front. A unit file left mutated is invisible until the next boot --
     # exactly the failure these tests exist to catch, manufactured by the suite.
     if [ -f "$BATS_FILE_TMPDIR/restore-selfheal-unit" ]; then
         local su; su="$(cat "$BATS_FILE_TMPDIR/restore-selfheal-unit")"
-        [ -f "$su" ] && sudo cp -a "$su" /etc/systemd/system/ufw-docker-selfheal.service
+        [ -f "$su" ] && sudo cp -a "$su" /etc/systemd/system/ufw-containers-selfheal.service
         sudo systemctl daemon-reload 2>/dev/null || true
-        sudo systemctl enable ufw-docker-selfheal.service >/dev/null 2>&1 || true
+        sudo systemctl enable ufw-containers-selfheal.service >/dev/null 2>&1 || true
         rm -f "$su" "$BATS_FILE_TMPDIR/restore-selfheal-unit"
     fi
     # A test that set IPV6=no must not leave it set -- every v6 assertion
@@ -339,7 +351,7 @@ teardown_file() {
         } >&3
     fi
 
-    sudo "$REPO/ufw-docker" remove --force >/dev/null 2>&1 || true
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
     # Remove the blanket SSH allow ONLY if we added it. Leaving one behind would
     # widen the operator's exposure; deleting one we were given breaks whatever
     # put it there.
@@ -356,7 +368,7 @@ teardown_file() {
     # with a broken firewall hit rescue TWICE (here, then again in run.sh's
     # trap), and an unbounded one here ate the job's remaining time before the
     # bounded one was ever reached.
-    sudo timeout 180 "$REPO/ufw-docker" rescue >/dev/null 2>&1 || true
+    sudo timeout 180 "$REPO/ufw-containers" rescue >/dev/null 2>&1 || true
 
     # (the strict comparison now runs at the TOP of this function, before the
     # unwinding above can muddy it)
@@ -374,7 +386,7 @@ teardown_file() {
 
 @test "before.init hook is installed (required for reload safety)" {
     sudo test -x /etc/ufw/before.init
-    sudo grep -q 'ufw-docker' /etc/ufw/before.init
+    sudo grep -q 'ufw-containers' /etc/ufw/before.init
 }
 
 @test "a Docker-published port with no ufw rule is BLOCKED" {
@@ -582,11 +594,11 @@ teardown_file() {
         # MATCH OUR OWN PACKET, not merely the prefix. The kernel ring buffer
         # is global -- it is not namespaced the way the rules are -- so a run
         # inside tests/container-leg.sh reads the HOST's dmesg and can see the
-        # host's own `[UFW DOCKER BLOCK]` lines. Grepping the prefix alone
+        # host's own `[UFW CONTAINER BLOCK]` lines. Grepping the prefix alone
         # would pass on evidence this test did not produce, which is the exact
         # shape of failure this suite keeps finding in itself.
         if sudo journalctl -k --since "@$mark" --no-pager 2>/dev/null \
-            | grep 'UFW DOCKER BLOCK' | grep -q "SRC=10.97.0.2 .*DPT=19089 "; then
+            | grep 'UFW CONTAINER BLOCK' | grep -q "SRC=10.97.0.2 .*DPT=19089 "; then
             return 0
         fi
     done
@@ -594,19 +606,19 @@ teardown_file() {
     # the packet IS dropped, but the kernel discards the log line unless
     # `net.netfilter.nf_log_all_netns=1` -- so this reads as "logging broken"
     # when nothing about logging is broken. container-leg.sh sets it.
-    echo "no [UFW DOCKER BLOCK] line for SRC=10.97.0.2 DPT=19089 in 60s" >&2
+    echo "no [UFW CONTAINER BLOCK] line for SRC=10.97.0.2 DPT=19089 in 60s" >&2
     echo "  (in a nested netns, check net.netfilter.nf_log_all_netns on the HOST)" >&2
     return 1
 }
 
 @test "subnet drift is detected" {
     docker network create --subnet 10.78.0.0/24 drifttest >/dev/null 2>&1
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -ne 0 ]
     echo "$output" | grep -q 'SUBNET DRIFT'
     echo "$output" | grep -q '10.78.0.0/24'
     reinstall   # re-install clears it
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'all Docker IPv4 subnets are covered'
     docker network rm drifttest >/dev/null 2>&1
     reinstall
@@ -618,14 +630,14 @@ teardown_file() {
     sudo iptables -F DOCKER-USER
     sudo iptables -A DOCKER-USER -j RETURN
     [ "$(jumps)" -eq 0 ]
-    sudo SELFHEAL_DELAY=0 "$REPO/ufw-docker" selfheal
+    sudo SELFHEAL_DELAY=0 "$REPO/ufw-containers" selfheal
     [ "$(jumps)" -gt 0 ]
 }
 
 @test "selfheal restores a missing SSH rule, restricted not blanket" {
     sudo iptables -F ufw-user-input
     [ "$(ssh_rule)" -eq 0 ]
-    sudo SELFHEAL_DELAY=0 "$REPO/ufw-docker" selfheal
+    sudo SELFHEAL_DELAY=0 "$REPO/ufw-containers" selfheal
     [ "$(ssh_rule)" -gt 0 ]
     # It must NOT have left a blanket ACCEPT behind in INPUT.
     [ "$(sudo iptables -S INPUT | grep -c 'dport 22')" -eq 0 ]
@@ -633,28 +645,28 @@ teardown_file() {
 }
 
 @test "the self-heal UNIT repairs a broken firewall, not just the function" {
-    # Tests 18 and 19 call `ufw-docker selfheal` directly, which proves the
+    # Tests 18 and 19 call `ufw-containers selfheal` directly, which proves the
     # repair LOGIC and nothing about the thing that actually runs unattended at
     # boot. This drives the real systemd unit instead: its ExecStart path, its
     # ordering, Type=oneshot, and the repair happening in systemd's environment
     # rather than a bats shell.
-    systemctl list-unit-files ufw-docker-selfheal.service >/dev/null 2>&1 \
+    systemctl list-unit-files ufw-containers-selfheal.service >/dev/null 2>&1 \
         || skip "no systemd unit here"
     command -v journalctl >/dev/null || skip "no journalctl on this host"
 
-    # The unit calls /usr/local/sbin/ufw-docker, NOT $REPO/ufw-docker. Without
+    # The unit calls /usr/local/sbin/ufw-containers, NOT $REPO/ufw-containers. Without
     # this the test would happily pass against whatever stale binary happens to
     # be installed there -- which is not the thing under test.
-    sudo install -m 0755 "$REPO/ufw-docker" /usr/local/sbin/ufw-docker
+    sudo install -m 0755 "$REPO/ufw-containers" /usr/local/sbin/ufw-containers
 
     # Enabled and correctly ordered, or the repair logic will never get the
     # chance to run no matter how good it is. Checked declaratively because a
     # reboot cannot be part of a test suite.
-    sudo systemctl is-enabled ufw-docker-selfheal.service
-    local after; after=$(systemctl show -p After --value ufw-docker-selfheal.service)
+    sudo systemctl is-enabled ufw-containers-selfheal.service
+    local after; after=$(systemctl show -p After --value ufw-containers-selfheal.service)
     echo "$after" | grep -q 'ufw.service'
     echo "$after" | grep -q 'docker.service'
-    systemctl show -p WantedBy --value ufw-docker-selfheal.service | grep -q 'multi-user.target'
+    systemctl show -p WantedBy --value ufw-containers-selfheal.service | grep -q 'multi-user.target'
 
     # Break it the way a bad boot does: ufw up, chains present, no user rules.
     sudo iptables -F ufw-user-input
@@ -665,14 +677,14 @@ teardown_file() {
     # active oneshot does nothing at all, which would pass vacuously.
     # Blocks for the unit's real 20s delay -- deliberately not short-circuited,
     # since the delay is part of what is being tested.
-    sudo systemctl restart ufw-docker-selfheal.service
+    sudo systemctl restart ufw-containers-selfheal.service
 
     [ "$(ssh_rule)" -gt 0 ]                                       # SSH is back
     [ "$(sudo iptables -S INPUT | grep -c 'dport 22')" -eq 0 ]    # restricted, not blanket
 
     # And it must have said what it did. A silent repair is its own problem:
     # nobody would ever know the host had come up broken.
-    local jl; jl=$(sudo journalctl -t ufw-docker-selfheal --since "@$mark" --no-pager 2>/dev/null)
+    local jl; jl=$(sudo journalctl -t ufw-containers-selfheal --since "@$mark" --no-pager 2>/dev/null)
     echo "$jl" | grep -q 'running rescue'
     # rescue strips the stanza by design, so the host is reachable but UNWIRED.
     # That warning is the difference between a safe host and one that looks
@@ -685,21 +697,21 @@ teardown_file() {
 @test "the self-heal unit leaves a HEALTHY firewall alone" {
     # The other half, and the more dangerous one: a repair path that fires when
     # it should not would rebuild the firewall on every boot of every host.
-    systemctl list-unit-files ufw-docker-selfheal.service >/dev/null 2>&1 \
+    systemctl list-unit-files ufw-containers-selfheal.service >/dev/null 2>&1 \
         || skip "no systemd unit here"
     command -v journalctl >/dev/null || skip "no journalctl on this host"
-    sudo install -m 0755 "$REPO/ufw-docker" /usr/local/sbin/ufw-docker
+    sudo install -m 0755 "$REPO/ufw-containers" /usr/local/sbin/ufw-containers
 
     local before_rules before_jumps mark
     before_rules=$(sudo iptables -S ufw-user-input)
     before_jumps=$(jumps)
     mark=$(date +%s)
 
-    sudo systemctl restart ufw-docker-selfheal.service
+    sudo systemctl restart ufw-containers-selfheal.service
 
     [ "$(sudo iptables -S ufw-user-input)" = "$before_rules" ]
     [ "$(jumps)" -eq "$before_jumps" ]
-    sudo journalctl -t ufw-docker-selfheal --since "@$mark" --no-pager 2>/dev/null \
+    sudo journalctl -t ufw-containers-selfheal --since "@$mark" --no-pager 2>/dev/null \
         | grep -q 'ufw healthy at boot'
 }
 
@@ -715,7 +727,7 @@ teardown_file() {
     printf '#!/bin/sh\n# operator hook\nexit 0\n' | sudo tee "$BEFORE_INIT" >/dev/null
     sudo chmod 0750 "$BEFORE_INIT"
     # shellcheck disable=SC2046
-    run sudo "$REPO/ufw-docker" install $(install_args)
+    run sudo "$REPO/ufw-containers" install $(install_args)
     [ "$status" -ne 0 ]
     echo "$output" | grep -q 'customised'
     sudo grep -q 'operator hook' "$BEFORE_INIT"     # untouched
@@ -744,7 +756,7 @@ HOOK
     local sum; sum=$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')
 
     # shellcheck disable=SC2046
-    run sudo "$REPO/ufw-docker" install $(install_args)
+    run sudo "$REPO/ufw-containers" install $(install_args)
     [ "$status" -eq 0 ]
     [ "$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')" = "$sum" ]
 
@@ -756,13 +768,13 @@ HOOK
     [ "$(jumps)" -gt 0 ]
 
     # It mentions nothing of ours and is not ours: remove must not touch it.
-    sudo "$REPO/ufw-docker" remove --force
+    sudo "$REPO/ufw-containers" remove --force
     [ "$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')" = "$sum" ]
 }
 
 @test "remove without --force changes nothing" {
     local before; before=$(jumps)
-    run sudo "$REPO/ufw-docker" remove
+    run sudo "$REPO/ufw-containers" remove
     echo "$output" | grep -q 'WOULD REMOVE'
     echo "$output" | grep -q 'force'
     [ "$(jumps)" -eq "$before" ]
@@ -909,7 +921,7 @@ HOOK
 
     # The wrong rule alone: it must say so, and name the right port.
     sudo ufw allow 18443/tcp >/dev/null 2>&1
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'CANNOT match a container'
     echo "$output" | grep -q 'remaptest publishes 18443 -> 19443/tcp'
     echo "$output" | grep -q 'ufw allow 19443/tcp'
@@ -918,7 +930,7 @@ HOOK
     # cannot be silenced by doing the right thing is noise, and noise gets
     # ignored along with everything else.
     sudo ufw allow 19443/tcp >/dev/null 2>&1
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     ! echo "$output" | grep -q 'CANNOT match a container'
 
     sudo ufw --force delete allow 18443/tcp >/dev/null 2>&1 || true
@@ -928,7 +940,7 @@ HOOK
 }
 
 @test "containers subcommand lists addresses and flags dynamic ones" {
-    run sudo "$REPO/ufw-docker" containers
+    run sudo "$REPO/ufw-containers" containers
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'NAME'
     echo "$output" | grep -qE '(static|dynamic)'
@@ -943,7 +955,7 @@ HOOK
     before_chain=$(sudo iptables -S DOCKER-USER)
     before_init=$(sudo md5sum /etc/ufw/before.init 2>/dev/null | awk '{print $1}')
 
-    run sudo "$REPO/ufw-docker" install --dry-run
+    run sudo "$REPO/ufw-containers" install --dry-run
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'DRY RUN'
     echo "$output" | grep -q 'would append to /etc/ufw/after.rules'
@@ -955,7 +967,7 @@ HOOK
 }
 
 @test "install parses the stanza before writing it" {
-    run sudo "$REPO/ufw-docker" install --dry-run
+    run sudo "$REPO/ufw-containers" install --dry-run
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'stanza parses'
 }
@@ -995,7 +1007,7 @@ HOOK
     # that quietly stops being true -- and this one is load-bearing, because
     # `iptables-restore --test` does not reliably catch an unresolvable jump
     # (see above). If that is our only protection, it has to be enforced.
-    run sudo "$REPO/ufw-docker" install --dry-run
+    run sudo "$REPO/ufw-containers" install --dry-run
     [ "$status" -eq 0 ]
 
     local bad
@@ -1022,15 +1034,15 @@ HOOK
 }
 
 @test "--version reports a version, and the stanza carries the same one" {
-    run sudo "$REPO/ufw-docker" --version
+    run sudo "$REPO/ufw-containers" --version
     [ "$status" -eq 0 ]
-    echo "$output" | grep -qE '^ufw-docker [0-9]+\.[0-9]+\.[0-9]+$'
+    echo "$output" | grep -qE '^ufw-containers [0-9]+\.[0-9]+\.[0-9]+$'
     local v; v=$(echo "$output" | awk '{print $2}')
-    sudo grep -q "Managed by ufw-docker $v" /etc/ufw/after.rules
+    sudo grep -q "Managed by ufw-containers $v" /etc/ufw/after.rules
 }
 
 @test "status --rules lists the chains containers are judged by" {
-    run sudo "$REPO/ufw-docker" status --rules
+    run sudo "$REPO/ufw-containers" status --rules
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'rules containers are judged by'
     echo "$output" | grep -q 'ufw-user-forward'
@@ -1044,22 +1056,22 @@ HOOK
 
     # Installed stanza still logs; ufw no longer does. status must say so
     # rather than leave the operator to find out from an empty log.
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'ufw logging is OFF but ours is still ON'
 
     # A fresh stanza matches the new setting.
-    run sudo "$REPO/ufw-docker" install --dry-run
+    run sudo "$REPO/ufw-containers" install --dry-run
     echo "$output" | grep -q 'ufw logging is OFF, so ours is too'
-    ! echo "$output" | grep -q 'UFW DOCKER BLOCK'
+    ! echo "$output" | grep -q 'UFW CONTAINER BLOCK'
 
     sudo ufw logging on >/dev/null 2>&1
     reinstall
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'blocked container traffic is logged'
 }
 
-bakcount() { sudo find /etc/ufw -maxdepth 1 -name 'after.rules.ufw-docker-bak-*' | wc -l; }
+bakcount() { sudo find /etc/ufw -maxdepth 1 -name 'after.rules.ufw-containers-bak-*' | wc -l; }
 
 @test "remove keeps backups by default; --include-backups keeps only the fresh one" {
     # install writes a backup, so there is something to reason about.
@@ -1067,18 +1079,18 @@ bakcount() { sudo find /etc/ufw -maxdepth 1 -name 'after.rules.ufw-docker-bak-*'
     [ "$(bakcount)" -gt 0 ]
 
     # Default: every backup survives, plus the one this remove just took.
-    sudo "$REPO/ufw-docker" remove --force >/dev/null 2>&1
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1
     [ "$(bakcount)" -gt 1 ]
 
     # --include-backups deletes the rest but DELIBERATELY keeps the backup taken
     # by this run -- the moment you are undoing a firewall change is the worst
     # moment to also destroy the only copy of what it looked like.
     reinstall
-    sudo "$REPO/ufw-docker" remove --force --include-backups >/dev/null 2>&1
+    sudo "$REPO/ufw-containers" remove --force --include-backups >/dev/null 2>&1
     [ "$(bakcount)" -eq 1 ]
 
     # It also refuses to be destructive without --force.
-    run sudo "$REPO/ufw-docker" remove --include-backups
+    run sudo "$REPO/ufw-containers" remove --include-backups
     [ "$status" -ne 0 ]
     echo "$output" | grep -q 'pass --force'
     [ "$(bakcount)" -eq 1 ]
@@ -1089,10 +1101,10 @@ bakcount() { sudo find /etc/ufw -maxdepth 1 -name 'after.rules.ufw-docker-bak-*'
 
 @test "state changes leave an audit trail in syslog" {
     command -v journalctl >/dev/null || skip "no journalctl on this host"
-    sudo journalctl -t ufw-docker --no-pager -n 1 >/dev/null 2>&1 || skip "journal not readable"
+    sudo journalctl -t ufw-containers --no-pager -n 1 >/dev/null 2>&1 || skip "journal not readable"
     reinstall
     sleep 1
-    run sudo journalctl -t ufw-docker --since "-2 min" --no-pager
+    run sudo journalctl -t ufw-containers --since "-2 min" --no-pager
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'install complete and verified'
 }
@@ -1106,7 +1118,7 @@ v6nets() {
 
 @test "IPv6: with daemon ip6tables OFF, status says there is nothing to wire" {
     [ "$(v6nets)" -eq 0 ] || skip "Docker has IPv6 networks — this is the ip6tables-ON leg"
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'IPv6: Docker has no v6 networks; nothing to wire'
     # And it must NOT be reported as a fault: a v4-only Docker is a normal host.
     ! echo "$output" | grep -q 'IPv6 is NOT wired'
@@ -1198,7 +1210,7 @@ STUB
     local before after
     before="$(sudo md5sum "$AFTER4" | awk '{print $1}')"
 
-    run sudo env "$(unsup_env)" "$REPO/ufw-docker" install
+    run sudo env "$(unsup_env)" "$REPO/ufw-containers" install
     [ "$status" -eq 1 ]
     echo "$output" | grep -q 'UNSUPPORTED ENVIRONMENT'
     echo "$output" | grep -q 'swarm' 
@@ -1212,7 +1224,7 @@ STUB
 @test "--unsupported ALONE still refuses; it takes both flags" {
     host_supported || skip "host backend is $(host_backend); this asserts a refusal from a clean, supported baseline"
     # One flag is something you can paste from a forum post without reading it.
-    run sudo env "$(unsup_env)" "$REPO/ufw-docker" install --unsupported
+    run sudo env "$(unsup_env)" "$REPO/ufw-containers" install --unsupported
     [ "$status" -eq 1 ]
     echo "$output" | grep -q 'alone is not enough'
     # `cmd && false || true` is ALWAYS TRUE -- when cmd succeeds, `false`
@@ -1224,7 +1236,7 @@ STUB
 
 @test "--unsupported --force installs, and says so FOREVER afterwards" {
     host_supported || skip "host backend is $(host_backend); this asserts the marker appearing and then clearing"
-    run sudo env "$(unsup_env)" "$REPO/ufw-docker" install --unsupported --force
+    run sudo env "$(unsup_env)" "$REPO/ufw-containers" install --unsupported --force
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'PROCEEDING ANYWAY'
 
@@ -1233,7 +1245,7 @@ STUB
 
     # And reported by status even though the environment now PASSES the
     # preflight -- the person reading status is rarely the person who forced it.
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'INSTALLED IN UNSUPPORTED MODE'
 
@@ -1242,7 +1254,7 @@ STUB
     # code that is permanently 1 is an exit code nobody reads, and then the
     # real fault arrives unnoticed. The not-accepted case is asserted
     # separately below and must still be rc=1.
-    run sudo env "$(unsup_env)" "$REPO/ufw-docker" status
+    run sudo env "$(unsup_env)" "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'accepted at install time'
 
@@ -1251,14 +1263,14 @@ STUB
     # marker correctly stays.
     reinstall
     if host_supported; then
-        run sudo "$REPO/ufw-docker" status
+        run sudo "$REPO/ufw-containers" status
         ! echo "$output" | grep -q 'INSTALLED IN UNSUPPORTED MODE'
     fi
 }
 
 @test "status --json is valid JSON and reports the preflight verdict" {
     host_supported || skip "host backend is $(host_backend); this asserts the supported case"
-    run sudo "$REPO/ufw-docker" status --json
+    run sudo "$REPO/ufw-containers" status --json
     [ "$status" -eq 0 ]
     printf '%s' "$output" | python3 -m json.tool >/dev/null
 
@@ -1280,7 +1292,7 @@ assert all("\033" not in c["message"] for c in d["checks"]), "colour leaked into
     # needs a clean install, which the legacy leg cannot give us.
     host_supported || skip "host backend is $(host_backend); needs a clean (unforced) install"
     reinstall
-    run sudo env "$(unsup_env)" "$REPO/ufw-docker" status --json
+    run sudo env "$(unsup_env)" "$REPO/ufw-containers" status --json
     [ "$status" -eq 1 ]            # non-zero is what monitoring gates on
     printf '%s' "$output" | python3 -c '
 import json,sys
@@ -1296,7 +1308,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # The value of deriving is that a wrong path fails LOUDLY. Prove the
     # derivation actually ran and landed somewhere real, rather than silently
     # falling back to the Debian default and happening to be right.
-    run sudo "$REPO/ufw-docker" status --json
+    run sudo "$REPO/ufw-containers" status --json
     [ "$status" -eq 0 ]
     local dir
     dir="$(printf '%s' "$output" | python3 -c 'import json,sys; print(json.load(sys.stdin)["ufw_dir"])')"
@@ -1313,16 +1325,16 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # without its own SSH rule, left it in place -- permanently widening a
     # host whose SSH was meant to be restricted, with nothing ever mentioning
     # it again. The behaviour is gone; the rules it already left are not.
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     ! echo "$output" | grep -q 'blanket SSH ACCEPT'
 
     sudo iptables -I INPUT 1 -p tcp --dport 22 -j ACCEPT
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     sudo iptables -D INPUT -p tcp --dport 22 -j ACCEPT    # before any assertion
     echo "$output" | grep -q 'blanket SSH ACCEPT'
     echo "$output" | grep -q 'outside'
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     ! echo "$output" | grep -q 'blanket SSH ACCEPT'
 }
 
@@ -1332,7 +1344,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # conclude "no SSH rule" and open the port to the world.
     sudo ufw allow in on lo >/dev/null 2>&1
 
-    run sudo "$REPO/ufw-docker" rescue
+    run sudo "$REPO/ufw-containers" rescue
     sudo ufw --force delete allow in on lo >/dev/null 2>&1
     reinstall
 
@@ -1348,7 +1360,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # A source the suite owns, denied ahead of the operator's own allow.
     sudo ufw insert 1 deny from 10.97.0.99 to any port 22 proto tcp >/dev/null
 
-    run sudo "$REPO/ufw-docker" rescue
+    run sudo "$REPO/ufw-containers" rescue
     sudo ufw --force delete deny from 10.97.0.99 to any port 22 proto tcp >/dev/null
     local left; left="$(sudo iptables -S INPUT | grep -c 'dport 22')" || true
     reinstall
@@ -1366,7 +1378,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
 }
 
 @test "status --counters shows DOCKER-USER traffic, and does not cry about zeroes" {
-    run sudo "$REPO/ufw-docker" status --counters
+    run sudo "$REPO/ufw-containers" status --counters
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'DOCKER-USER counters'
     echo "$output" | grep -q 'ufw-user-input'
@@ -1379,16 +1391,16 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
 @test "remove says it leaves the binary, and --purge needs --force" {
     # The preview exists to answer "what remains?", and it never mentioned the
     # one thing that always did.
-    run sudo "$REPO/ufw-docker" remove
+    run sudo "$REPO/ufw-containers" remove
     [ "$status" -eq 0 ]
     echo "$output" | grep -q "itself"
     echo "$output" | grep -q -- '--purge --force'
 
-    run sudo "$REPO/ufw-docker" remove --purge
+    run sudo "$REPO/ufw-containers" remove --purge
     [ "$status" -ne 0 ]
     echo "$output" | grep -q -- '--purge deletes this binary'
     # and it changed nothing
-    sudo grep -q 'BEGIN DOCKER-UFW' "$AFTER4"
+    sudo grep -q 'BEGIN UFW-CONTAINERS' "$AFTER4"
 }
 
 @test "containers lists host-network containers separately, not as unsupported" {
@@ -1399,7 +1411,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
         python -m http.server 19400 >/dev/null 2>&1
     sleep 3
 
-    run sudo "$REPO/ufw-docker" containers
+    run sudo "$REPO/ufw-containers" containers
     docker rm -f hostnetsvc >/dev/null 2>&1 || true
 
     [ "$status" -eq 0 ]
@@ -1416,12 +1428,12 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # D3. `remove --help` used to print the global block, which lists every
     # subcommand and explains none of their flags -- so the one question it
     # was asked was the one it would not answer.
-    run "$REPO/ufw-docker" remove --help
+    run "$REPO/ufw-containers" remove --help
     [ "$status" -eq 0 ]
     echo "$output" | grep -q -- '--include-backups'
     echo "$output" | grep -q -- '--purge'
     # ...and NOT the global block
-    ! echo "$output" | grep -q 'ufw-docker rescue --open'
+    ! echo "$output" | grep -q 'ufw-containers rescue --open'
 
     # Routed from the dispatcher so it works without sudo. Refusing to explain
     # a flag until you are root is a small, daily, pointless obstruction.
@@ -1431,9 +1443,9 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
 @test "every dispatchable subcommand has its own help" {
     local sub
     for sub in install remove status rescue containers platforms selfheal; do
-        run "$REPO/ufw-docker" "$sub" --help
+        run "$REPO/ufw-containers" "$sub" --help
         [ "$status" -eq 0 ] || { echo "no help for $sub" >&3; return 1; }
-        echo "$output" | grep -q "ufw-docker $sub" \
+        echo "$output" | grep -q "ufw-containers $sub" \
             || { echo "help for $sub does not name it" >&3; return 1; }
     done
 }
@@ -1452,7 +1464,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     echo yes > "$BATS_FILE_TMPDIR/restore-forward-jump"
     sudo iptables -D FORWARD -j DOCKER-USER
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 1 ]                        # must go RED, not merely warn
     echo "$output" | grep -q 'NOT reached from FORWARD'
     # ...and it must still be able to say the chain itself is intact, so the
@@ -1461,7 +1473,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
 
     sudo iptables -I FORWARD 1 -j DOCKER-USER
     rm -f "$BATS_FILE_TMPDIR/restore-forward-jump"
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
 }
 
@@ -1475,17 +1487,17 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     sudo cp -a "$AFTER4" "$saved"
     echo "$saved" > "$BATS_FILE_TMPDIR/restore-stanza"
 
-    sudo "$REPO/ufw-docker" remove --force >/dev/null 2>&1
-    # The marker is 'BEGIN DOCKER-UFW', not 'BEGIN UFW-DOCKER'. This line had
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1
+    # The marker was 'BEGIN DOCKER-UFW', not 'BEGIN UFW-DOCKER'. This line had
     # the two halves transposed, so the grep could never match and the `!`
     # made it true unconditionally -- a negative assertion that passed whether
     # the stanza was there or not. Found when three new leg phases copied the
     # same wrong string and refused to run.
-    ! sudo grep -q 'BEGIN DOCKER-UFW' "$AFTER4"          # genuinely gone
+    ! sudo grep -q 'BEGIN UFW-CONTAINERS' "$AFTER4"          # genuinely gone
 
     local mark; mark=$(date +%s)
-    sudo SELFHEAL_DELAY=0 "$REPO/ufw-docker" selfheal
-    run sudo journalctl -t ufw-docker-selfheal --since "@$mark" --no-pager
+    sudo SELFHEAL_DELAY=0 "$REPO/ufw-containers" selfheal
+    run sudo journalctl -t ufw-containers-selfheal --since "@$mark" --no-pager
     echo "$output" | grep -q 'UNWIRED'
     echo "$output" | grep -vq 'ufw healthy at boot'
 
@@ -1508,12 +1520,12 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
         --subnet 192.168.237.0/24 ufwmacvlan >/dev/null 2>&1 \
         || skip "macvlan networks are not creatable here"
 
-    run sudo "$REPO/ufw-docker" install --dry-run $(install_args)
+    run sudo "$REPO/ufw-containers" install --dry-run $(install_args)
     [ "$status" -eq 0 ]
     # The subnet must appear NOWHERE in the stanza we would write.
     ! echo "$output" | grep -q '192.168.237.0/24'
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'does NOT govern'
     echo "$output" | grep -q 'ufwmacvlan'
 
@@ -1530,22 +1542,22 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     echo yes > "$BATS_FILE_TMPDIR/restore-default-incoming"
     sudo ufw default allow incoming >/dev/null 2>&1
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     echo "$output" | grep -q 'default incoming policy is ALLOW'
     echo "$output" | grep -q 'default-DENY'
 
-    run sudo "$REPO/ufw-docker" install --dry-run $(install_args)
+    run sudo "$REPO/ufw-containers" install --dry-run $(install_args)
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'will be DROPPED for containers'
 
     sudo ufw default deny incoming >/dev/null 2>&1
     rm -f "$BATS_FILE_TMPDIR/restore-default-incoming"
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     ! echo "$output" | grep -q 'default incoming policy is ALLOW'
 }
 
 @test "remove returns DOCKER-USER to stock" {
-    sudo "$REPO/ufw-docker" remove --force >/dev/null 2>&1
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1
     [ "$(jumps)" -eq 0 ]
     [ "$(active)" -eq 1 ]
     [ "$(ssh_rule)" -gt 0 ]
@@ -1562,19 +1574,19 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # The firewall is not broken in this state. The thing that REPAIRS it
     # unattended is, which is only discovered on the boot where it was needed.
     reinstall
-    local unit=/etc/systemd/system/ufw-docker-selfheal.service
+    local unit=/etc/systemd/system/ufw-containers-selfheal.service
     [ -f "$unit" ]
 
     local saved="$BATS_FILE_TMPDIR/selfheal.unit"
     sudo cp -a "$unit" "$saved"
     echo "$saved" > "$BATS_FILE_TMPDIR/restore-selfheal-unit"
 
-    sudo sed -i 's|^ExecStart=.*|ExecStart=/usr/local/sbin/ufw-docker-absent selfheal|' "$unit"
+    sudo sed -i 's|^ExecStart=.*|ExecStart=/usr/local/sbin/ufw-containers-absent selfheal|' "$unit"
     sudo systemctl daemon-reload
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 1 ]                       # RED: the recovery path is dead
-    echo "$output" | grep -q 'ufw-docker-absent'
+    echo "$output" | grep -q 'ufw-containers-absent'
     echo "$output" | grep -q 'NOT executable'
     # It must still say the firewall itself is fine, so the operator can tell
     # "unfiltered now" from "unrecoverable later" -- very different urgencies.
@@ -1584,7 +1596,7 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     sudo systemctl daemon-reload
     rm -f "$saved" "$BATS_FILE_TMPDIR/restore-selfheal-unit"
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'self-heal unit enabled'
 }
@@ -1595,27 +1607,27 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # Either enable it or remove it -- what must not happen is a host that
     # believes it has unattended recovery and does not.
     reinstall
-    local unit=/etc/systemd/system/ufw-docker-selfheal.service
+    local unit=/etc/systemd/system/ufw-containers-selfheal.service
     local saved="$BATS_FILE_TMPDIR/selfheal.unit.disabled"
     sudo cp -a "$unit" "$saved"
     echo "$saved" > "$BATS_FILE_TMPDIR/restore-selfheal-unit"
 
-    sudo systemctl disable ufw-docker-selfheal.service >/dev/null 2>&1
-    [ "$(systemctl is-enabled ufw-docker-selfheal.service 2>&1)" != enabled ]
+    sudo systemctl disable ufw-containers-selfheal.service >/dev/null 2>&1
+    [ "$(systemctl is-enabled ufw-containers-selfheal.service 2>&1)" != enabled ]
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 1 ]
     echo "$output" | grep -q 'NOT enabled'
 
-    sudo systemctl enable ufw-docker-selfheal.service >/dev/null 2>&1
+    sudo systemctl enable ufw-containers-selfheal.service >/dev/null 2>&1
     rm -f "$saved" "$BATS_FILE_TMPDIR/restore-selfheal-unit"
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
 }
 
 # ── upgrading over an existing stanza ──────────────────────────────────────
 # Nothing tested this, and it is the single most common thing that will ever
-# happen to a deployed host: a newer `ufw-docker` run over a firewall an older
+# happen to a deployed host: a newer `ufw-containers` run over a firewall an older
 # one already wired. Every production box gets here eventually; none of them
 # get there through a clean install.
 #
@@ -1630,18 +1642,18 @@ old_stanza_into_after4() {   # $1 = version string to claim
     # current generator would never emit. That last line is the probe -- it is
     # how we tell "replaced" from "appended alongside".
     sudo tee -a "$AFTER4" >/dev/null <<EOF
-# BEGIN DOCKER-UFW
-# Managed by ufw-docker $1. Do not edit; re-run 'install'.
+# BEGIN UFW-CONTAINERS
+# Managed by ufw-containers $1. Do not edit; re-run 'install'.
 *filter
 :ufw-user-input - [0:0]
 :ufw-user-forward - [0:0]
-:ufw-docker-logging-deny - [0:0]
+:ufw-containers-logging-deny - [0:0]
 :DOCKER-USER - [0:0]
 -A DOCKER-USER -s 192.0.2.0/24 -j RETURN
 -A DOCKER-USER -d 192.0.2.0/24 -j ufw-user-input
 -A DOCKER-USER -j RETURN
 COMMIT
-# END DOCKER-UFW
+# END UFW-CONTAINERS
 EOF
 }
 
@@ -1655,29 +1667,29 @@ EOF
 # prefer it. The -f guard keeps the missing-file case to a single path too.
 stanza_count() {
     sudo test -f "$AFTER4" || { echo 0; return 0; }
-    sudo awk '/^# BEGIN DOCKER-UFW$/ { n++ } END { print n + 0 }' "$AFTER4"
+    sudo awk '/^# BEGIN (UFW-CONTAINERS|DOCKER-UFW)$/ { n++ } END { print n + 0 }' "$AFTER4"
 }
 
 @test "install over an older version's stanza leaves exactly ONE stanza" {
     reinstall
     # Start from a known-clean single stanza, then plant an older one after it
     # so the file genuinely has two -- the state an append-only bug produces.
-    sudo sed -i "/^# BEGIN DOCKER-UFW\$/,/^# END DOCKER-UFW\$/d" "$AFTER4"
+    sudo sed -i "/^# BEGIN UFW-CONTAINERS\$/,/^# END UFW-CONTAINERS\$/d" "$AFTER4"
     [ "$(stanza_count)" -eq 0 ]
     old_stanza_into_after4 "0.0.1-ancient"
     [ "$(stanza_count)" -eq 1 ]
 
-    run sudo "$REPO/ufw-docker" install $(install_args)
+    run sudo "$REPO/ufw-containers" install $(install_args)
     [ "$status" -eq 0 ]
 
     # ONE stanza, and its markers are balanced.
     [ "$(stanza_count)" -eq 1 ]
-    [ "$(sudo grep -c '^# END DOCKER-UFW$' "$AFTER4")" -eq 1 ]
+    [ "$(sudo grep -c '^# END UFW-CONTAINERS$' "$AFTER4")" -eq 1 ]
 
     # The old version line is gone and the current one is there.
-    local ver; ver="$(grep '^VERSION=' "$REPO/ufw-docker" | cut -d'"' -f2)"
+    local ver; ver="$(grep '^VERSION=' "$REPO/ufw-containers" | cut -d'"' -f2)"
     ! sudo grep -q '0.0.1-ancient' "$AFTER4"
-    sudo grep -q "Managed by ufw-docker $ver" "$AFTER4"
+    sudo grep -q "Managed by ufw-containers $ver" "$AFTER4"
 }
 
 @test "an older stanza's rules do not survive the upgrade" {
@@ -1685,11 +1697,11 @@ stanza_count() {
     # which no Docker bridge will ever use -- so if it is still in the file
     # after the upgrade, the old stanza was appended to rather than replaced.
     reinstall
-    sudo sed -i "/^# BEGIN DOCKER-UFW\$/,/^# END DOCKER-UFW\$/d" "$AFTER4"
+    sudo sed -i "/^# BEGIN UFW-CONTAINERS\$/,/^# END UFW-CONTAINERS\$/d" "$AFTER4"
     old_stanza_into_after4 "0.0.1-ancient"
     sudo grep -q '192.0.2.0/24' "$AFTER4"          # planted, and present
 
-    run sudo "$REPO/ufw-docker" install $(install_args)
+    run sudo "$REPO/ufw-containers" install $(install_args)
     [ "$status" -eq 0 ]
 
     ! sudo grep -q '192.0.2.0/24' "$AFTER4"        # gone from the file
@@ -1712,6 +1724,94 @@ stanza_count() {
     [ "$b" -eq "$c" ]
 }
 
+# $1 = prev|legacy, $2 = where to put it. Git when this is a clone; otherwise
+# the copy the container and VM legs are handed, since they have no .git.
+older_tool() {
+    "$REPO/tests/prev-revision.sh" "$1" > "$2" 2>/dev/null \
+        || cp "$REPO/tests/.prev-$1" "$2" 2>/dev/null || return 1
+    [ -s "$2" ]
+}
+
+# $1 = a 1.x copy. It has to sit at its real path: its self-heal unit calls
+# /usr/local/sbin/ufw-docker, and its `install` ends in its own `status`, which
+# exits 1 while that file is missing. Run from a temp dir it "fails" on a host
+# it wired correctly -- one test failed for that, and another SKIPPED for it.
+plant_old_binary() {
+    touch "$BATS_FILE_TMPDIR/remove-old-binary"
+    sudo install -m 0755 "$1" /usr/local/sbin/ufw-docker
+}
+
+# Succeeds only if the command finds nothing. Errexit ignores a failing
+# `! cmd`, so as a statement anywhere but a test's last line it checks nothing.
+absent() { if "$@" >/dev/null 2>&1; then echo "still there: $*" >&2; return 1; fi; }
+ipt_mentions() { case "$(sudo iptables -S)" in *"$1"*) return 0 ;; esac; return 1; }
+
+@test "upgrading the real 1.0.1 moves everything off the old name, ufw-docker" {
+    local old=/usr/local/sbin/ufw-docker new=/usr/local/sbin/ufw-containers
+    local unit=/etc/systemd/system/ufw-docker-selfheal.service v1="$BATS_TEST_TMPDIR/v1"
+    [ ! -e "$old" ] || skip "this host has its own $old"
+    older_tool legacy "$v1" || skip "1.0.1 is not available (needs tags)"
+
+    # A host as 1.0.1 leaves it: its binary, and nothing of the new name.
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
+    sudo mv "$new" "$BATS_TEST_TMPDIR/new.saved"
+    echo "$BATS_TEST_TMPDIR/new.saved" > "$BATS_FILE_TMPDIR/restore-new-binary"
+    plant_old_binary "$v1"
+    sudo "$old" install $(install_args)
+    # Each of these must be TRUE first, or "gone afterwards" proves nothing.
+    sudo test -f "$unit"
+    sudo grep -q '^# BEGIN DOCKER-UFW$' "$AFTER4"
+    sudo grep -q 'Managed by ufw-docker' "$BEFORE_INIT"
+    sudo iptables -S ufw-docker-logging-deny >/dev/null
+    local rules; rules="$(sudo cat /etc/ufw/user.rules)"
+
+    # The new tool understands the old wiring before it touches it.
+    run sudo "$REPO/ufw-containers" status
+    echo "$output" | grep -q 'wired by version 1.0.1'
+    absent grep -q 'NOT installed' <<< "$output"
+
+    sudo "$REPO/ufw-containers" install $(install_args)
+
+    [ "$(stanza_count)" -eq 1 ]
+    sudo grep -q '^# BEGIN UFW-CONTAINERS$' "$AFTER4"
+    absent sudo grep -q 'DOCKER-UFW\|ufw-docker' "$AFTER4"
+    absent sudo grep -q 'ufw-docker' "$BEFORE_INIT"
+    absent sudo test -e "$unit"
+    absent ipt_mentions ufw-docker
+    sudo iptables -S ufw-containers-logging-deny >/dev/null
+    sudo cmp "$REPO/ufw-containers" "$new"
+    [ "$(systemctl is-enabled ufw-containers-selfheal.service)" = enabled ]
+    [ "$(sudo cat /etc/ufw/user.rules)" = "$rules" ]
+    run sudo "$old" status
+    [ "$status" -eq 1 ]
+    echo "$output" | grep -q 'is now ufw-containers'
+    run sudo "$REPO/ufw-containers" status
+    [ "$status" -eq 0 ]
+
+    # And it still holds over the reload that used to break things.
+    sudo ufw reload >/dev/null
+    sudo ufw reload >/dev/null
+    [ "$(jumps)" -gt 0 ]
+    [ "$(active)" -eq 1 ]
+    absent ipt_mentions ufw-docker
+}
+
+@test "remove from the new tool fully undoes a 1.0.1 install" {
+    local v1="$BATS_TEST_TMPDIR/v1"
+    [ ! -e /usr/local/sbin/ufw-docker ] || skip "this host has its own ufw-docker"
+    older_tool legacy "$v1" || skip "1.0.1 is not available (needs tags)"
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
+    plant_old_binary "$v1"
+    sudo /usr/local/sbin/ufw-docker install $(install_args)
+    [ "$(stanza_count)" -eq 1 ]
+
+    sudo "$REPO/ufw-containers" remove --force
+    [ "$(stanza_count)" -eq 0 ]
+    absent sudo grep -qs 'Managed by ufw-docker' "$BEFORE_INIT"
+    absent sudo test -e /etc/systemd/system/ufw-docker-selfheal.service
+    reinstall
+}
+
 @test "install over the PREVIOUS revision of this tool, not a synthetic one" {
     # The tests above plant a stanza we wrote by hand, which proves the marker
     # logic but assumes the old format was what we think it was. This runs the
@@ -1720,40 +1820,38 @@ stanza_count() {
     #
     # Dynamic rather than a pinned SHA: "the revision before this one" is both
     # the realistic upgrade and a target that stays correct as history grows.
-    local old="$BATS_TEST_TMPDIR/ufw-docker-prev" prev
-    prev="$(cd "$REPO" && git log --format=%H -- ufw-docker 2>/dev/null | sed -n '2p')"
-    if [ -n "$prev" ]; then
-        (cd "$REPO" && git show "$prev:ufw-docker") > "$old" 2>/dev/null \
-            || skip "could not read $prev:ufw-docker"
-    elif [ -s "$REPO/tests/.prev-ufw-docker" ]; then
-        # A distro leg gets tracked files only, with no .git -- so
-        # container-leg.sh drops the previous revision here instead. Without
-        # this branch the test skipped on all ten legs and ran only on the
-        # five native ones, quietly.
-        cp "$REPO/tests/.prev-ufw-docker" "$old"
-    else
-        skip "no previous revision available (shallow clone, and no .prev-ufw-docker)"
-    fi
+    local old="$BATS_TEST_TMPDIR/prev"
+    older_tool prev "$old" || skip "no previous revision (shallow clone, and no tests/.prev-prev)"
     chmod +x "$old"
+    sudo "$REPO/ufw-containers" remove --force >/dev/null 2>&1 || true
+    if ! grep -q '^OLD_BIN=' "$old"; then      # a 1.x file: see plant_old_binary
+        [ ! -e /usr/local/sbin/ufw-docker ] || skip "this host has its own ufw-docker"
+        plant_old_binary "$old"
+        old=/usr/local/sbin/ufw-docker
+    fi
 
-    # The old revision installs, or this test has nothing to upgrade FROM.
-    # Skip rather than fail: an old revision refusing this host is a fact about
-    # that revision, not a regression in the current one.
+    # Skip only if the old revision REFUSED this host and wrote nothing: that is
+    # a fact about that revision. If it wrote its stanza and then reported a
+    # problem, this test set it up wrongly, and a skip would hide that.
     run sudo "$old" install $(install_args)
-    [ "$status" -eq 0 ] || skip "the previous revision does not install here (rc=$status)"
+    if [ "$status" -ne 0 ]; then
+        [ "$(stanza_count)" -eq 0 ] && skip "the previous revision refuses this host (rc=$status)"
+        printf '%s\n' "--- previous revision's install exited $status ---" "$output" >&3
+        return 1
+    fi
     [ "$(stanza_count)" -eq 1 ]
 
     # Now the upgrade.
-    run sudo "$REPO/ufw-docker" install $(install_args)
+    run sudo "$REPO/ufw-containers" install $(install_args)
     [ "$status" -eq 0 ]
     [ "$(stanza_count)" -eq 1 ]
 
-    local ver; ver="$(grep '^VERSION=' "$REPO/ufw-docker" | cut -d'"' -f2)"
-    sudo grep -q "Managed by ufw-docker $ver" "$AFTER4"
+    local ver; ver="$(grep '^VERSION=' "$REPO/ufw-containers" | cut -d'"' -f2)"
+    sudo grep -q "Managed by ufw-containers $ver" "$AFTER4"
 
     # And the host is healthy afterwards -- an upgrade that leaves a green
     # file and a red firewall is the failure worth catching.
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
     echo "$output" | grep -q 'IPv4 wired'
 }
@@ -1777,7 +1875,7 @@ stanza_count() {
     sudo sed -i 's/^IPV6=.*/IPV6=no/' "$defaults"
     sudo grep -q '^IPV6=no' "$defaults"
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 1 ]
     echo "$output" | grep -q 'IPV6=no'
     echo "$output" | grep -q 'UNFILTERED'
@@ -1787,6 +1885,6 @@ stanza_count() {
     sudo cp -a "$saved" "$defaults"
     rm -f "$saved" "$BATS_FILE_TMPDIR/restore-ufw-defaults"
 
-    run sudo "$REPO/ufw-docker" status
+    run sudo "$REPO/ufw-containers" status
     [ "$status" -eq 0 ]
 }
