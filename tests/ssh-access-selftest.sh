@@ -95,6 +95,8 @@ host "SSH rule alone missing"     22   "$WEB"   "$A22"$'\n'"$WEB" lost yes
 
 # ── what rescue puts into INPUT ────────────────────────────────────────────
 EST='-p tcp --dport 22 -m conntrack --ctstate ESTABLISHED -j ACCEPT'
+# INSERTED and POS are read and written by the tool functions loaded above.
+# shellcheck disable=SC2034
 replay() {   # rules on stdin -> INPUT afterwards, above one pre-existing rule
     cat > "$USER4"; echo "-j ufw-before-input" > "$TMP/INPUT"; INSERTED=""; POS=1
     replay_ssh 22 "$(ssh_rules_in "$USER4" 22)"
