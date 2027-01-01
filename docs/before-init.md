@@ -49,7 +49,7 @@ running, which is the worst way to lose a firewall customisation.
 
 It compares against ufw's pristine template at `/usr/share/ufw/before.init`; an untouched
 copy is safe to replace, anything else is yours. When it refuses it prints the snippet to
-add to your own file:
+add to your own file, to run for `start`, `stop` **and** `flush-all`:
 
 ```sh
 for ipt in iptables ip6tables; do
@@ -63,8 +63,13 @@ done
 `install` then **aborts**, because proceeding without the hook would arm the reload
 failure above.
 
+Add the snippet, `chmod 0750` the file and re-run `install`: it recognises a file that
+empties `DOCKER-USER`, leaves it alone, and `status` says it is your own. (Up to 1.0.1 it
+refused the same file again, snippet and all.) The check reads the text, ignoring
+comments; it cannot tell that the lines sit under the right `case` branch.
+
 ## Removal
 
 `remove` restores the original from `/etc/ufw/before.init.ufw-docker-backup`. If there was
 no original — the file did not exist before — it deletes ours rather than leaving it
-behind.
+behind. A `before.init` of your own is never overwritten or deleted.

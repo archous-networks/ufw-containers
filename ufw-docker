@@ -858,10 +858,33 @@ stanza_subnets() {   # $1 = rules file
         | awk '{print $4}' | sort -u
 }
 
+# Whose before.init is this, and does it do what we need?
+#
+#   absent  no file
+#   ours    we wrote it; safe to rewrite and to remove
+#   stock   ufw's untouched template; safe to replace
+#   merged  the operator's own file, which already empties DOCKER-USER. Good
+#           enough to run on, and NEVER ours to overwrite or delete
+#   custom  the operator's own file, without that
+#
+# `merged` is decided by the code, not by a marker comment: a marker can be
+# pasted without the code it vouches for, and this hook is load-bearing. It
+# is still only a text check -- it cannot tell that the line sits under the
+# right `case` branch, which is why the instructions spell the branches out.
+BEFORE_INIT_STOCK=/usr/share/ufw/before.init
+hook_kind() {
+    [ -f "$BEFORE_INIT" ] || { printf absent; return 0; }
+    if grep -q 'Managed by ufw-docker' "$BEFORE_INIT" 2>/dev/null; then printf ours
+    elif cmp -s "$BEFORE_INIT" "$BEFORE_INIT_STOCK"; then printf stock
+    elif grep -qE '^[^#]*-F DOCKER-USER' "$BEFORE_INIT" 2>/dev/null; then printf merged
+    else printf custom
+    fi
+}
+
 # The hook that makes `ufw reload` survivable -- see the long note inside it.
 install_hook() {
-    local f=$BEFORE_INIT
-    local stock=/usr/share/ufw/before.init
+    local f=$BEFORE_INIT kind
+    kind="$(hook_kind)"
 
     # Refuse to clobber a hook the operator wrote.
     #
@@ -873,29 +896,38 @@ install_hook() {
     #
     # ufw ships a pristine template at /usr/share/ufw/before.init; replacing an
     # untouched copy of that is safe. Anything else belongs to the operator.
-    if [ -f "$f" ] && ! grep -q 'Managed by ufw-docker' "$f" 2>/dev/null; then
-        if [ -f "$stock" ] && cmp -s "$f" "$stock"; then
-            :
-        else
-            bad "$BEFORE_INIT has been customised; refusing to overwrite it"
-            say ""
-            say "  This tool needs DOCKER-USER emptied before ufw tears its chains down,"
-            say "  or 'ufw reload' leaves the firewall half-built and drops your SSH rule."
-            say "  Add this to your own before.init, under the start and stop cases:"
-            say ""
-            say "      for ipt in iptables ip6tables; do"
-            say "          command -v \"\$ipt\" >/dev/null 2>&1 || continue"
-            say "          \"\$ipt\" -S DOCKER-USER >/dev/null 2>&1 || continue"
-            say "          \"\$ipt\" -F DOCKER-USER 2>/dev/null || true"
-            say "          \"\$ipt\" -A DOCKER-USER -j RETURN 2>/dev/null || true"
-            say "      done"
-            say ""
-            say "  Then re-run install. Your file has not been touched."
+    if [ "$kind" = merged ]; then
+        if [ ! -x "$f" ]; then
+            bad "$f empties DOCKER-USER but is not executable, so ufw never runs it"
+            say "  sudo chmod 0750 $f    # then re-run install"
             return 1
         fi
+        say "$f is your own and already empties DOCKER-USER; leaving it alone"
+        return 0
+    fi
+    if [ "$kind" = custom ]; then
+        bad "$BEFORE_INIT has been customised; refusing to overwrite it"
+        say ""
+        say "  This tool needs DOCKER-USER emptied before ufw tears its chains down,"
+        say "  or 'ufw reload' leaves the firewall half-built and drops your SSH rule."
+        say "  Add this to your own before.init, run for start, stop AND flush-all:"
+        say ""
+        say "      for ipt in iptables ip6tables; do"
+        say "          command -v \"\$ipt\" >/dev/null 2>&1 || continue"
+        say "          \"\$ipt\" -S DOCKER-USER >/dev/null 2>&1 || continue"
+        say "          \"\$ipt\" -F DOCKER-USER 2>/dev/null || true"
+        say "          \"\$ipt\" -A DOCKER-USER -j RETURN 2>/dev/null || true"
+        say "      done"
+        say ""
+        say "  Make it executable (chmod 0750), then re-run install, which will"
+        say "  recognise it and leave it alone. Your file has not been touched."
+        return 1
     fi
 
-    [ -f "$f" ] && [ ! -f "$f.ufw-docker-backup" ] && cp -a "$f" "$f.ufw-docker-backup"
+    # Only the stock file is an original worth restoring. Backing up whatever
+    # was there saved OUR hook as "the original" on a re-install, and `remove`
+    # then put it back.
+    [ "$kind" = stock ] && [ ! -f "$f.ufw-docker-backup" ] && cp -a "$f" "$f.ufw-docker-backup"
     cat > "$f" <<'INIT'
 #!/bin/sh
 # Managed by ufw-docker.
@@ -1056,12 +1088,13 @@ cmd_install() {
             printf '%s\n' "$s6" | sed 's/^/      /'
         fi
         head_ "would also"
-        if [ -x $BEFORE_INIT ] && grep -q 'ufw-docker' $BEFORE_INIT 2>/dev/null; then
-            say "leave $BEFORE_INIT alone (already ours)"
-        else
-            say "write $BEFORE_INIT  (required: without it the SECOND"
-            say "  'ufw reload' after install breaks the firewall)"
-        fi
+        case "$(hook_kind)" in
+            ours)   say "leave $BEFORE_INIT as it is (already ours)" ;;
+            merged) say "leave $BEFORE_INIT alone (yours, and it already empties DOCKER-USER)" ;;
+            custom) warn "REFUSE: $BEFORE_INIT is customised and does not empty DOCKER-USER" ;;
+            *)      say "write $BEFORE_INIT  (required: without it the SECOND"
+                    say "  'ufw reload' after install breaks the firewall)" ;;
+        esac
         [ "$selfheal" -eq 1 ] \
             && say "install and enable ufw-docker-selfheal.service" \
             || say "NOT install the self-heal service (--no-selfheal)"
@@ -1173,7 +1206,9 @@ cmd_remove() {
     # printing them unchanged.
     say "WOULD REMOVE:"
     say "  - the DOCKER-UFW stanza from after.rules / after6.rules"
-    say "  - our before.init hook (the original is restored if there was one)"
+    if [ "$(hook_kind)" = ours ]; then
+        say "  - our before.init hook (the original is restored if there was one)"
+    fi
     say "  - the self-heal systemd unit, if installed"
     say "  - every DOCKER-USER rule, leaving Docker's own single RETURN"
     say ""
@@ -1188,6 +1223,9 @@ cmd_remove() {
     say ""
     say "WOULD LEAVE:"
     say "  - all of your ufw rules, untouched"
+    case "$(hook_kind)" in
+        merged|custom) say "  - $BEFORE_INIT, which is your own file" ;;
+    esac
     say "  - a fresh backup of after.rules, taken before anything is changed"
     if [ "$purge" -eq 0 ]; then
         # B5: it always left the binary and never said so, which is the one
@@ -1231,12 +1269,17 @@ cmd_remove() {
     # Restore the original if we have one; otherwise still strip OUR hook rather
     # than leaving it behind. Relying on a backup existing meant that on a host
     # with no original before.init, our hook survived `remove` uninvited.
-    if [ -f $BEFORE_INIT.ufw-docker-backup ]; then
-        mv $BEFORE_INIT.ufw-docker-backup $BEFORE_INIT
-        chmod 0640 $BEFORE_INIT
+    #
+    # And ONLY ours: an operator's own before.init is never overwritten with an
+    # old backup, nor deleted for mentioning this tool.
+    if [ "$(hook_kind)" != ours ]; then
+        say "before.init is not ours; left alone"
+    elif [ -f "$BEFORE_INIT.ufw-docker-backup" ]; then
+        mv "$BEFORE_INIT.ufw-docker-backup" "$BEFORE_INIT"
+        chmod 0640 "$BEFORE_INIT"
         ok "before.init restored to its original"
-    elif grep -q 'ufw-docker' $BEFORE_INIT 2>/dev/null; then
-        rm -f $BEFORE_INIT
+    else
+        rm -f "$BEFORE_INIT"
         ok "before.init hook removed (there was no original to restore)"
     fi
 
@@ -1646,8 +1689,11 @@ cmd_status() {
         st version info "version $VERSION${wired_v:+ (stanza matches)}"
     fi
 
-    if [ -x "$BEFORE_INIT" ] && grep -q 'ufw-docker' "$BEFORE_INIT" 2>/dev/null; then
+    local hk; hk="$(hook_kind)"
+    if [ -x "$BEFORE_INIT" ] && [ "$hk" = ours ]; then
         st before-init ok "before.init hook installed"
+    elif [ -x "$BEFORE_INIT" ] && [ "$hk" = merged ]; then
+        st before-init ok "before.init is your own, and empties DOCKER-USER"
     else
         st before-init bad "before.init hook MISSING — 'ufw reload' WILL break the firewall"; rc=1
     fi
