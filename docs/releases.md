@@ -56,7 +56,7 @@ native `bats` legs and **ten distro legs**, each running the whole suite inside 
 Debian or Ubuntu release on both iptables backends. The five native legs span both IPv6
 configurations, both iptables backends and both pinned runner images, with a
 same-configuration pair across the two images so the kernel is an isolated axis.
-**The artifact cannot exist unless every leg was green** — shellcheck, the eight
+**The artifact cannot exist unless every leg was green** — shellcheck, the ten
 pure-logic gates, and all five bats legs including iptables-legacy.
 
 The coverage job runs in that matrix too but is `continue-on-error`, deliberately: it is

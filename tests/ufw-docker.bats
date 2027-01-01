@@ -721,6 +721,45 @@ teardown_file() {
     sudo grep -q 'operator hook' "$BEFORE_INIT"     # untouched
 }
 
+@test "a customised before.init that empties DOCKER-USER is accepted, and survives remove" {
+    local saved; saved=$(mktemp)
+    sudo cp -a "$BEFORE_INIT" "$saved"
+    echo "$saved" > "$BATS_FILE_TMPDIR/restore-before-init"
+
+    sudo tee "$BEFORE_INIT" >/dev/null <<'HOOK'
+#!/bin/sh
+# operator hook
+case "$1" in
+start|stop|flush-all)
+    for ipt in iptables ip6tables; do
+        command -v "$ipt" >/dev/null 2>&1 || continue
+        "$ipt" -S DOCKER-USER >/dev/null 2>&1 || continue
+        "$ipt" -F DOCKER-USER 2>/dev/null || true
+        "$ipt" -A DOCKER-USER -j RETURN 2>/dev/null || true
+    done ;;
+esac
+exit 0
+HOOK
+    sudo chmod 0750 "$BEFORE_INIT"
+    local sum; sum=$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')
+
+    # shellcheck disable=SC2046
+    run sudo "$REPO/ufw-docker" install $(install_args)
+    [ "$status" -eq 0 ]
+    [ "$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')" = "$sum" ]
+
+    # It is doing the job, not merely tolerated: the SECOND reload is the one
+    # that breaks a host whose DOCKER-USER was not emptied first.
+    sudo ufw reload
+    sudo ufw reload
+    [ "$(ssh_rule)" -gt 0 ]
+    [ "$(jumps)" -gt 0 ]
+
+    # It mentions nothing of ours and is not ours: remove must not touch it.
+    sudo "$REPO/ufw-docker" remove --force
+    [ "$(sudo md5sum "$BEFORE_INIT" | awk '{print $1}')" = "$sum" ]
+}
+
 @test "remove without --force changes nothing" {
     local before; before=$(jumps)
     run sudo "$REPO/ufw-docker" remove
@@ -1303,6 +1342,27 @@ assert d["preflight_failed"] == ["swarm"], d["preflight_failed"]
     # ...and did not invent anything.
     ! echo "$output" | grep -q 'NOT inventing one'
     ! echo "$output" | grep -qi 'BLANKET ACCEPT'
+}
+
+@test "rescue replays denies too, in the operator's order, and cleans up" {
+    # A source the suite owns, denied ahead of the operator's own allow.
+    sudo ufw insert 1 deny from 10.97.0.99 to any port 22 proto tcp >/dev/null
+
+    run sudo "$REPO/ufw-docker" rescue
+    sudo ufw --force delete deny from 10.97.0.99 to any port 22 proto tcp >/dev/null
+    local left; left="$(sudo iptables -S INPUT | grep -c 'dport 22')" || true
+    reinstall
+
+    [ "$status" -eq 0 ]
+    # Only the replayed block, printed before step 2.
+    local block deny allow
+    block="$(echo "$output" | sed '/2. removing/,$d')"
+    deny="$(echo "$block"  | awk '/10.97.0.99/ && /DROP/{print NR; exit}')"
+    allow="$(echo "$block" | awk '/dport 22/ && /ACCEPT/{print NR; exit}')"
+    [ -n "$deny" ]
+    [ -n "$allow" ]
+    [ "$deny" -lt "$allow" ]
+    [ "$left" -eq 0 ]
 }
 
 @test "status --counters shows DOCKER-USER traffic, and does not cry about zeroes" {

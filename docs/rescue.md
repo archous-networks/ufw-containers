@@ -22,7 +22,7 @@ Keep that if you change anything here.
 is worth stating plainly because an earlier version of this tool broke it.
 
 1. **Finds the real sshd port(s)**, in order: systemd socket activation
-   (`ssh.socket`/`sshd.socket` `ListenStream`), then `sshd -T`, then the listening
+   (an *active* `ssh.socket`/`sshd.socket`), then `sshd -T`, then the listening
    sockets, then 22 — and it **says which source it used**:
    ```
    sshd port(s): 22  (from: sshd -T)
@@ -44,11 +44,18 @@ is worth stating plainly because an earlier version of this tool broke it.
    `ufw allow in on wg0` writes `-A ufw-user-input -i wg0 -j ACCEPT`, with no port at
    all — see below.
 
+   **Denies are replayed too, and the order is kept**, because iptables is first-match:
+   "allow the VPN, then deny 22" is a different policy backwards. (Up to 1.0.1 each rule
+   was inserted at position 1, which did reverse them and could lock the operator out.)
+   Established SSH connections are accepted ahead of the block, so a deny cannot cut the
+   session running the rescue. `ufw limit` is replayed as a plain allow until ufw is back.
+
 3. **Falls back to the newest forensic snapshot.** Every previous rescue copied
    `user.rules` into `/var/backups/ufw-rescue-*`, so if ufw's own file has since been
    reset the real rules are still recoverable. Recovering beats inventing.
 
-4. **Invents nothing** if neither has a rule permitting the port:
+4. **Invents nothing** if neither has a rule permitting the port. That may be deliberate
+   on a console- or overlay-only host, so it is a warning, not a failed rescue:
    ```
    no rule permitting port 22 found in user.rules or any snapshot
      NOT inventing one. If ufw never allowed 22, opening it now

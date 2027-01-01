@@ -10,15 +10,16 @@ control, and its failure mode is the worst one: ufw starts half-built, the SSH a
 missing, and the host needs console access to recover.
 
 It shipped opt-in briefly, argued as "a destructive repair run unattended". That was
-wrong. It fires only when this is false:
+wrong. It fires only when ufw has rules on disk that are not in the live firewall: none of
+them loaded, or the one permitting SSH is missing. That host is already broken, and the
+alternative is somebody driving to a console. A default should be the safe one, and safe
+here means "you can still log in".
 
-```sh
-iptables -S ufw-user-input | grep -q -- '--dport'
-```
-
-That is a host with **no user rules at all** — already unreachable. There is no healthy
-state it can damage, and the alternative is somebody driving to a console. A default
-should be the safe one, and safe here means "you can still log in".
+Up to 1.0.1 the test was "no `--dport` rule in `ufw-user-input`", described here as having
+"no healthy state it can damage". It had one: a host whose only rules are like
+`allow in on wg0` has no `--dport` anywhere, so every boot ran `rescue` on it and
+stripped the stanza. `status`, `install`, `rescue` and this unit now share one answer
+(`ssh_access`), pinned by `tests/ssh-access-selftest.sh`.
 
 `--no-selfheal` exists for hosts whose boot-time state belongs to config management or an
 immutable image, where an unexpected unit is the bigger surprise.
@@ -29,7 +30,7 @@ Two symptoms, deliberately narrow:
 
 | Symptom | Meaning | Action |
 |---|---|---|
-| `ufw-user-input` has no rules | ufw came up half-built; host unreachable | `ufw-docker rescue` |
+| rules in `user.rules` that are not in the live firewall: all of them, or the SSH one | ufw came up half-built; host unreachable | `ufw-docker rescue` |
 | stanza installed but `DOCKER-USER` has no jumps | container ports unfiltered while everything *looks* fine | `ufw reload` |
 
 The second is the canary for a future Docker that flushes `DOCKER-USER` on startup instead

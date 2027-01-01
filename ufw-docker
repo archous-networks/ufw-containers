@@ -390,52 +390,57 @@ EOM
     say "getting a green CI leg for it — not by assuming a family resemblance."
 }
 
-# Rules in a ufw user.rules file that PERMIT a given port.
+# Which port(s) is sshd on? Sets SSH_PORTS (newline-separated) and SSH_SRC.
 #
-# Not just `--dport <port>`. That was the whole bug: `ufw allow in on wg0`
-# writes `-A ufw-user-input -i wg0 -j ACCEPT`, with no --dport at all, so a
-# host whose only SSH path was an interface or a source read as "no SSH rule"
-# -- and rescue then opened the port to the world. Measured, not theorised.
+# SETS GLOBALS, AND MUST BE CALLED PLAINLY -- never as `x="$(detect_ssh_ports)"`.
+# It used to print the ports and set SSH_SRC on the side, and every caller
+# used command substitution: a subshell, so SSH_SRC was always empty in the
+# parent, and the "this is a GUESS" warning could never fire.
 #
-# So: an explicit rule for the port, OR any ACCEPT that names no port at all,
-# since a rule without a port permits every port including this one.
-# B7: four sources, in order of how much they actually know. Shared, because
+# Four sources, in order of how much they actually know. Shared, because
 # `status` has to ask the same question `rescue` does and two answers would be
 # worse than none.
 #
 # `sshd -T` is authoritative ONLY where sshd owns its own listener. Socket
 # activation has been the default since Ubuntu 22.10, and there `sshd -T`
-# happily reports 22 while ssh.socket listens somewhere else -- a confident
-# wrong answer, and the consequence is opening the wrong port while leaving
-# the real one shut.
+# can report 22 while ssh.socket listens somewhere else.
+#
+# Two traps in asking systemd, both measured on systemd 257:
+#   - the property is `Listen`, printed `Listen=[::]:22 (Stream)`. Asking for
+#     `ListenStream` prints NOTHING and exits 0. Older releases print
+#     `ListenStream=...`, so both spellings are accepted.
+#   - an INACTIVE ssh.socket still reports its configured port. Debian ships
+#     one, unused, saying 22 -- so only an active socket is believed.
+SSH_PORTS=""
 SSH_SRC=""
 detect_ssh_ports() {
-    local ports
-    ports="$(systemctl show ssh.socket sshd.socket -p ListenStream 2>/dev/null \
-        | sed 's/^ListenStream=//' | grep -oE '[0-9]+$' | sort -u)"
+    local u
+    SSH_PORTS="$(for u in ssh.socket sshd.socket; do
+            systemctl is-active --quiet "$u" 2>/dev/null || continue
+            systemctl show "$u" -p Listen -p ListenStream 2>/dev/null
+        done | sed -nE 's/^Listen(Stream)?=(.*:)?([0-9]+)( \(Stream\))?$/\3/p' | sort -u)"
     SSH_SRC="systemd socket activation"
-    if [ -z "$ports" ]; then
-        ports="$(sshd -T 2>/dev/null | awk '/^port /{print $2}')"
+    if [ -z "$SSH_PORTS" ]; then
+        SSH_PORTS="$(sshd -T 2>/dev/null | awk '/^port /{print $2}')"
         SSH_SRC="sshd -T"
     fi
-    if [ -z "$ports" ]; then
+    if [ -z "$SSH_PORTS" ]; then
         # `split()` RETURNS the element count; do not reach for `length(a)`.
         # Debian 10's mawk rejects length() on an array outright -- `awk: line
         # 1: illegal reference to array a` -- so this whole branch produced
         # nothing there, silently, and SSH port detection fell through to the
         # port-22 guess. Found by the Debian 10 CI leg, which is the entire
         # reason that leg exists.
-        ports="$(ss -tlnp 2>/dev/null \
+        SSH_PORTS="$(ss -tlnp 2>/dev/null \
             | awk '/sshd/{n=split($4,a,":"); print a[n]}' | sort -u)"
         SSH_SRC="listening sockets"
     fi
-    if [ -z "$ports" ]; then
+    if [ -z "$SSH_PORTS" ]; then
         # Say it is a GUESS. Presenting a fallback as a finding is how an
         # operator ends up trusting a number nothing measured.
-        ports=22
+        SSH_PORTS=22
         SSH_SRC="GUESS"
     fi
-    printf '%s' "$ports"
 }
 
 # A blanket SSH ACCEPT sitting directly in INPUT that ufw did not put there.
@@ -447,26 +452,96 @@ detect_ssh_ports() {
 # names them.
 stray_ssh_accept() {
     local port
-    for port in $(detect_ssh_ports); do
+    detect_ssh_ports
+    for port in $SSH_PORTS; do
         iptables -S INPUT 2>/dev/null \
             | grep -E -- "^-A INPUT .*--dport ${port}( |$).*-j ACCEPT" \
             | grep -v -- '-s '
     done
 }
 
+# Every rule in a ufw rules file that DECIDES whether a TCP port is reachable:
+# allows and denies, in file order.
+#
+# Order and denies both matter. iptables is first-match, so "allow from the
+# VPN, then deny 22" means something only as a sequence; a list of the allows
+# alone, or the same rules reversed, is a different policy.
+#
+# Not just `--dport <port>`: `ufw allow in on wg0` writes
+# `-A ufw-user-input -i wg0 -j ACCEPT`, with no port at all, and a rule
+# without a port covers every port including this one.
+#
+# Reads user.rules and `iptables -S` output alike. iptables 1.8.2 prints
+# `-p 6` for tcp, hence both spellings. mawk-safe: no intervals, no \b.
 ssh_rules_in() {   # $1 = rules file, $2 = port
-    local f="$1" port="$2"
-    [ -r "$f" ] || return 0
-    grep -E -- "^-A ufw6?-user-input .*--dport ${port}( |$)" "$f" 2>/dev/null
-    # multiport: `ufw allow 22,2222/tcp` and any ufw APPLICATION PROFILE
-    # covering more than one port write `--dports a,b,c` instead. The port has
-    # to match a whole list ELEMENT -- a substring match would read
-    # `--dports 2222` as permitting 22, which is the opposite of safe.
-    grep -E -- "^-A ufw6?-user-input .*--dports ([0-9]+,)*${port}(,[0-9]+)*( |$)" "$f" 2>/dev/null
-    # Portless permission: an interface- or source-scoped allow. Must exclude
-    # BOTH spellings above, or every multiport rule is counted twice.
-    grep -E -- '^-A ufw6?-user-input ' "$f" 2>/dev/null \
-        | grep -v -- '--dport' | grep -E -- '-j (ACCEPT|ufw-user-limit-accept)'
+    [ -r "$1" ] || return 0
+    awk -v port="$2" '
+        function covers(spec,   e, n, i, r) {
+            n = split(spec, e, ",")
+            for (i = 1; i <= n; i++) {
+                if (split(e[i], r, ":") == 2) {
+                    if (port + 0 >= r[1] + 0 && port + 0 <= r[2] + 0) return 1
+                } else if (e[i] + 0 == port + 0) return 1
+            }
+            return 0
+        }
+        $1 == "-A" && ($2 == "ufw-user-input" || $2 == "ufw6-user-input") {
+            proto = ""; ports = ""; target = ""
+            for (i = 3; i < NF; i++) {
+                if ($i == "-p") proto = $(i + 1)
+                else if ($i == "--dport" || $i == "--dports") ports = $(i + 1)
+                else if ($i == "-j") target = $(i + 1)
+            }
+            if (proto != "" && proto != "tcp" && proto != "6" && proto != "all") next
+            if (target !~ /^(ACCEPT|DROP|REJECT|ufw6?-user-limit-accept)$/) next
+            if (ports != "" && !covers(ports)) next
+            print
+        }' "$1" 2>/dev/null
+}
+
+# The subset that PERMITS the port. A deny is not permission, and nothing
+# after an UNCONDITIONAL deny is ever reached.
+ssh_permits_in() {   # $1 = rules file, $2 = port
+    ssh_rules_in "$1" "$2" | awk '
+        / -j (DROP|REJECT)/ { if ($0 !~ / -(s|d|i|m conntrack|m recent) /) stop = 1; next }
+        !stop { print }'
+}
+
+# THE answer to "does ufw permit SSH here?". status, install, selfheal and
+# rescue all ask this function. They used to have four answers: only rescue's
+# understood custom ports and interface rules, so `status` told a healthy host
+# to run rescue, and selfheal actually did, stripping the stanza.
+#
+#   ok    the live firewall permits it
+#   lost  user.rules permits it and the live firewall does not -- BROKEN
+#   none  ufw was never told to permit it. Possibly deliberate (console or
+#         overlay-network access), and rescue cannot help: it invents nothing.
+#
+# Call detect_ssh_ports first.
+ssh_access() {
+    local p live
+    live="$(iptables -S ufw-user-input 2>/dev/null)"
+    for p in $SSH_PORTS; do
+        [ -n "$(ssh_permits_in <(printf '%s\n' "$live") "$p")" ] && { printf ok; return 0; }
+    done
+    for p in $SSH_PORTS; do
+        [ -n "$(ssh_permits_in "$USER4" "$p")" ] && { printf lost; return 0; }
+    done
+    printf none
+}
+
+# Did ufw come up without the rules it has on disk? This, and not "is there a
+# --dport rule", is the half-built state selfheal exists for: a host whose
+# only rule is `allow in on wg0` is healthy and has no --dport anywhere.
+#
+# A user.rules with no rules in it is never "lost": there is nothing to load.
+ufw_rules_lost() {
+    local live have
+    have="$(grep -c '^-A ufw-user-input ' "$USER4" 2>/dev/null)" || true
+    live="$(iptables -S ufw-user-input 2>/dev/null | grep -c '^-A ')" || true
+    [ "${have:-0}" -gt 0 ] && [ "${live:-0}" -eq 0 ] && return 0
+    detect_ssh_ports
+    [ "$(ssh_access)" = lost ]
 }
 
 # Is every current preflight failure one the operator already accepted?
@@ -574,8 +649,8 @@ After=ufw.service docker.service
 Wants=ufw.service
 
 [Service]
-# The check is deliberately narrow -- "is there an SSH rule in ufw-user-input" --
-# because that is the single symptom that locks people out. A broader health
+# The check is deliberately narrow -- "did ufw load the rules it has on disk,
+# including any that permit SSH" -- because that is what locks people out. A broader health
 # check would risk running a destructive rebuild over a merely unusual state.
 Type=oneshot
 ExecStart=/usr/local/sbin/ufw-docker selfheal
@@ -1151,9 +1226,7 @@ cmd_install() {
     local bad_state=0
     ufw status 2>/dev/null | grep -q 'Status: active' || bad_state=1
     [ "$(iptables -S 2>/dev/null | grep -cE '^-N ufw.*logging')" -ge 9 ] || bad_state=1
-    [ "$(iptables -S ufw-user-input 2>/dev/null | grep -c -- '--dport')" -gt 0 ] \
-        || [ "$(grep -c -- '-A ufw-user-input' $USER4 2>/dev/null)" -eq 0 ] \
-        || bad_state=1
+    ufw_rules_lost && bad_state=1
 
     if [ "$bad_state" -eq 1 ]; then
         audit "install FAILED verification — rolling the stanza back out"
@@ -1335,8 +1408,11 @@ cmd_selfheal() {
     local repaired=0
 
     # 1. The symptom that locks people out.
-    if ! iptables -S ufw-user-input 2>/dev/null | grep -q -- '--dport'; then
-        logger -t ufw-docker-selfheal "ufw has no user rules at boot - running rescue"
+    #    Rules on disk that are not in the kernel -- NOT "no --dport rule",
+    #    which is also true of a healthy host that allows by interface. Rescue
+    #    strips the stanza, so firing on a healthy host unfilters it.
+    if ufw_rules_lost; then
+        logger -t ufw-docker-selfheal "ufw came up without its own rules at boot - running rescue"
         cmd_rescue >/var/log/ufw-docker-selfheal.log 2>&1
         repaired=1
     fi
@@ -1655,9 +1731,20 @@ cmd_status() {
         "a blanket SSH ACCEPT sits directly in INPUT, outside ufw's chains:" \
         "$(printf '%s\n' "$stray"; printf 'an older ufw-docker rescue inserted this and left it.\nIf you did not intend SSH open to the world, remove it with:\n  iptables -D INPUT <the rule above, with -D in place of -A>\n')"
 
-    local sshr; sshr=$(iptables -S ufw-user-input 2>/dev/null | grep -c 'dport 22') || true
-    [ "${sshr:-0}" -gt 0 ] && st ssh-rule ok "SSH rule present" \
-        || { st ssh-rule bad "NO SSH rule in ufw-user-input — run ufw-docker rescue NOW"; rc=1; }
+    detect_ssh_ports
+    local sshp; sshp="$(printf '%s' "$SSH_PORTS" | tr '\n' ' ')"
+    [ "$SSH_SRC" = GUESS ] && sshp="$sshp (a guess: no sshd found)"
+    case "$(ssh_access)" in
+        ok) st ssh-rule ok "SSH rule present (port $sshp)" ;;
+        lost)
+            st ssh-rule bad "ufw's SSH rule is in user.rules but NOT in the live firewall (port $sshp) — run ufw-docker rescue NOW"
+            rc=1 ;;
+        # Not rc=1, and no mention of rescue: it restores rules, and there is
+        # none to restore. On a console- or overlay-only host this is correct.
+        *) st ssh-rule warn "ufw has no rule permitting SSH (port $sshp)" \
+            "Fine if that is deliberate. If you do log in over SSH, add a rule:
+    ufw allow from <your-ip> to any port <ssh-port> proto tcp" ;;
+    esac
 
     # "Not installed" is a perfectly valid state -- on a host that never ran
     # install, or straight after remove. Reporting the absent hook as a fault
@@ -1931,6 +2018,49 @@ against uptime."
 # Lives in the same file on purpose. Two files meant someone could install the
 # tool and skip the rescue, which is the realistic failure -- more likely than a
 # syntax error getting past `bash -n` and CI. One file cannot be half-installed.
+
+# Put the operator's rules for one port at the top of INPUT, IN ORDER.
+# Appends what it actually inserted to INSERTED; POS is the next free position.
+#
+# `-I INPUT 1` for each rule REVERSED them: "allow from the VPN, deny 22"
+# became deny first, which locked out the operator it was meant to let in.
+#
+# Established connections go first because INPUT position 1 is ahead of ufw's
+# own ESTABLISHED rule, so a deny here could cut the session running this.
+#
+# ufw's limit chains are translated, not referenced: `ufw limit` jumps to
+# ufw-user-limit-accept, and a jump from INPUT would stop ufw deleting that
+# chain -- the failure rescue is here to clear. Rate limiting is absent until
+# ufw is back; who may connect is unchanged.
+replay_ssh() {   # $1 = port, $2 = rules from ssh_rules_in
+    local spec
+    while IFS= read -r spec; do
+        [ -n "$spec" ] || continue
+        # Record successes only: deleting a rule we failed to insert could
+        # remove an identical one of the operator's.
+        # shellcheck disable=SC2086
+        iptables -I INPUT "$POS" $spec 2>/dev/null || continue
+        POS=$((POS + 1))
+        INSERTED="${INSERTED}${spec}"$'\n'
+    done <<EOR
+-p tcp --dport $1 -m conntrack --ctstate ESTABLISHED -j ACCEPT
+$(printf '%s\n' "$2" | sed -E 's/^-A ufw6?-user-input //; s/-j ufw6?-user-limit-accept/-j ACCEPT/')
+EOR
+}
+
+# Remove exactly what replay_ssh added -- no more, no less.
+unreplay_ssh() {
+    local r
+    while IFS= read -r r; do
+        [ -n "$r" ] || continue
+        # shellcheck disable=SC2086
+        iptables -D INPUT $r 2>/dev/null
+    done <<EOR
+$INSERTED
+EOR
+    INSERTED=""
+}
+
 cmd_rescue() {
     require_root rescue
     audit "RESCUE invoked ($*) — the firewall was in a state somebody had to recover from"
@@ -1967,7 +2097,7 @@ cmd_rescue() {
     # So: find the real SSH port(s), and replay the operator's OWN rules from
     # user.rules, which is untouched by anything here. A blanket is the last
     # resort, and it says so loudly.
-    SSH_PORTS="$(detect_ssh_ports)"
+    detect_ssh_ports
     if [ "$SSH_SRC" = GUESS ]; then
         warn "could not determine the SSH port from systemd, sshd -T or the"
         warn "listening sockets. ASSUMING 22 — if sshd is on another port,"
@@ -1976,9 +2106,12 @@ cmd_rescue() {
     fi
     say "sshd port(s): $(echo "$SSH_PORTS" | tr '\n' ' ') (from: $SSH_SRC)"
 
-    INSERTED="" ; NOSSH=""
+    INSERTED="" ; NOSSH="" ; POS=1
     for port in $SSH_PORTS; do
-        rules="$(ssh_rules_in "$USER4" "$port")"
+        # Decide on what PERMITS; replay everything that DECIDES. A deny-only
+        # rule set is not access, and must not be announced as restoring any.
+        srcfile="$USER4"
+        rules="$(ssh_permits_in "$srcfile" "$port")"
         src="your user.rules"
 
         # Fall back to the newest forensic snapshot. Every previous rescue
@@ -1988,18 +2121,16 @@ cmd_rescue() {
         if [ -z "$rules" ]; then
             snap="$(ls -1dt /var/backups/ufw-rescue-*/user.rules 2>/dev/null | head -1)"
             if [ -n "$snap" ]; then
-                rules="$(ssh_rules_in "$snap" "$port")"
-                [ -n "$rules" ] && src="$snap"
+                rules="$(ssh_permits_in "$snap" "$port")"
+                [ -n "$rules" ] && { src="$snap"; srcfile="$snap"; }
             fi
         fi
 
         if [ -n "$rules" ]; then
-            echo "$rules" | while IFS= read -r r; do
-                # shellcheck disable=SC2086
-                iptables -I INPUT 1 ${r#-A ufw-user-input } 2>/dev/null
-            done
-            INSERTED="${INSERTED}${rules}
-"
+            # With --open the firewall is coming down: replay the allows only,
+            # or a DROP of ours would outlive it at the top of INPUT.
+            [ "$MODE" = open ] || rules="$(ssh_rules_in "$srcfile" "$port")"
+            replay_ssh "$port" "$rules"
             ok "replayed your own rule(s) for port $port (from $src):"
             echo "$rules" | sed 's/^/      /'
         else
@@ -2026,7 +2157,9 @@ cmd_rescue() {
 
     if [ "$MODE" = "open" ]; then
         head_ "2. emergency: taking the firewall down"
-        ufw --force disable >/dev/null 2>&1
+        # Our temporary allows are redundant once ufw is down, and would
+        # otherwise stay in INPUT for good. Keep them if it would not go down.
+        ufw --force disable >/dev/null 2>&1 && unreplay_ssh
         for t in INPUT FORWARD OUTPUT; do iptables -P "$t" ACCEPT 2>/dev/null; done
         ok "ufw disabled; INPUT/FORWARD/OUTPUT policies set to ACCEPT"
         warn "THIS HOST IS NOW UNFILTERED. Re-run 'ufw-docker rescue' without --open"
@@ -2162,45 +2295,34 @@ cmd_rescue() {
     [ "$LOGCHAINS" -ge 9 ] && ok "logging chains complete ($LOGCHAINS)" \
       || { bad "only $LOGCHAINS logging chains — ufw is still half-built"; RC=1; }
 
-    # The live chain is written in exactly the syntax user.rules uses, so the
-    # SAME matcher decides here. It used to count `--dport $port` only -- the
-    # identical blind spot step 1 had, which meant a host whose SSH is allowed
-    # by interface was told "ufw has NO SSH rule" and had the temporary rules
-    # left in place permanently.
-    LIVE="$BACKUP/live-ufw-user-input"
-    iptables -S ufw-user-input > "$LIVE" 2>/dev/null
-    SSHRULES=0
-    for port in $SSH_PORTS; do
-        n=$(ssh_rules_in "$LIVE" "$port" | grep -c . || true)
-        SSHRULES=$((SSHRULES + n))
-    done
-
-    if [ "$SSHRULES" -gt 0 ]; then
+    # The same question, asked of the same function, as status and selfheal.
+    case "$(ssh_access)" in
+    ok)
         ok "ufw has its own SSH rule(s) back:"
+        LIVE="$BACKUP/live-ufw-user-input"
+        iptables -S ufw-user-input > "$LIVE" 2>/dev/null
         for port in $SSH_PORTS; do
-            ssh_rules_in "$LIVE" "$port" | sed 's/^/      /'
+            ssh_permits_in "$LIVE" "$port" | sed 's/^/      /'
         done
-        # Remove exactly what step 1 added -- no more, no less.
-        printf '%s' "$INSERTED" | while IFS= read -r r; do
-            [ -n "$r" ] || continue
-            # shellcheck disable=SC2086
-            iptables -D INPUT ${r#-A ufw-user-input } 2>/dev/null
-        done
-        say "removed the temporary rule(s) added at step 1"
-    else
-        bad "ufw has NO rule permitting SSH after the rebuild"
-        printf '%s' "$INSERTED" | grep -q . && {
+        unreplay_ssh
+        say "removed the temporary rule(s) added at step 1" ;;
+    lost)
+        bad "ufw did NOT load its own SSH rule(s) in the rebuild"
+        [ -n "$INSERTED" ] && {
             bad "  the step 1 rule(s) are being LEFT IN PLACE so you keep access"
             bad "  they are YOUR OWN rules replayed, not a widening of exposure"
         }
+        RC=1 ;;
+    *)
+        # Not a failed restore: there was nothing to restore. See ssh_access.
+        warn "ufw has no rule permitting SSH, and rescue did not invent one"
+        [ -n "$INSERTED" ] && warn "  rule(s) recovered from a snapshot are LEFT IN PLACE so you keep access"
         for port in $NOSSH; do
-            say  "  nothing permits port $port, and rescue did not invent anything."
-            say  "  If you expect ufw to allow it, add the rule you meant:"
+            say  "  If you expect ufw to allow port $port, add the rule you meant:"
             say  "      ufw allow from <your-ip> to any port $port proto tcp"
-            say  "  If you are locked out right now:  ufw-docker rescue --open"
         done
-        RC=1
-    fi
+        say  "  If you are locked out right now:  ufw-docker rescue --open" ;;
+    esac
 
     head_ "result"
     if [ "$RC" -eq 0 ]; then

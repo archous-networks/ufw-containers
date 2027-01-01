@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# Does `ssh_rules_in` actually find the rules that permit SSH?
+# Does `ssh_permits_in` actually find the rules that permit SSH?
 #
 # This exists because the answer was NO, in a way no test could have caught by
 # accident. The matcher looked for `--dport <port>`, and `ufw allow in on wg0`
@@ -17,7 +17,7 @@ set -uo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
 # shellcheck disable=SC1090
-source <(sed -n '/^ssh_rules_in() {/,/^}/p' "$REPO/ufw-docker")
+source <(sed -n '/^ssh_rules_in() {/,/^}/p; /^ssh_permits_in() {/,/^}/p' "${1:-$REPO/ufw-docker}")
 
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT
 fail=0
@@ -26,7 +26,7 @@ check() {   # $1 = name, $2 = expect found|none, $3 = port, $4... = rule lines
     local name="$1" expect="$2" port="$3"; shift 3
     local f="$TMP/rules"; : > "$f"
     local l; for l in "$@"; do printf '%s\n' "$l" >> "$f"; done
-    local got; got="$(ssh_rules_in "$f" "$port" | grep -c . || true)"
+    local got; got="$(ssh_permits_in "$f" "$port" | grep -c . || true)"
     local verdict=none; [ "${got:-0}" -gt 0 ] && verdict=found
     if [ "$verdict" = "$expect" ]; then
         printf 'ok  %s\n' "$name"
@@ -61,15 +61,12 @@ check "multiport 122 is NOT port 22"            none  22 \
 check "singular dport 2222 is NOT port 22"      none  22 \
     '-A ufw-user-input -p tcp --dport 2222 -j ACCEPT'
 
-# ── a RECORDED limitation, not an oversight ────────────────────────────────
-# A port RANGE covering SSH (`ufw allow 20:30/tcp`) is not matched: deciding
-# whether 22 falls inside 20:30 is arithmetic, and this matcher is a grep.
-# The consequence is bounded and safe -- rescue replays nothing it cannot
-# positively identify and says so, rather than inventing a blanket rule -- so
-# this is pinned as behaviour rather than left to be rediscovered. If it ever
-# matters, the fix is to parse the range, not to loosen the regex.
-check "KNOWN LIMIT: a port range is not matched" none 22 \
-    '-A ufw-user-input -p tcp --dport 20:30 -j ACCEPT' 
+# ── ranges ─────────────────────────────────────────────────────────────────
+# Once a recorded limitation, when this matcher was a grep.
+check "a port range covering SSH is found"      found 22 \
+    '-A ufw-user-input -p tcp -m multiport --dports 20:30 -j ACCEPT'
+check "a port range NOT covering SSH is not"    none  22 \
+    '-A ufw-user-input -p tcp -m multiport --dports 23:30,80 -j ACCEPT'
 check "source-restricted dport rule is found"   found 22 \
     '-A ufw-user-input -p tcp --dport 22 -s 10.0.0.1 -j ACCEPT'
 # THE BUG. Without this case the matcher looks fine on any host that also has
@@ -95,6 +92,22 @@ check "a portless REJECT is not permission"     none 22 \
 # 2222 must not be matched by a rule for 22222, or vice versa.
 check "port match is not a prefix match"        none 22 \
     '-A ufw-user-input -p tcp --dport 2200 -j ACCEPT'
+
+# The same, WITH a port. The old matcher took any rule naming the port.
+check "deny 22 is not permission"               none 22 \
+    '-A ufw-user-input -p tcp --dport 22 -j DROP'
+check "an allow after an unconditional deny is dead" none 22 \
+    '-A ufw-user-input -p tcp --dport 22 -j DROP' \
+    '-A ufw-user-input -p tcp --dport 22 -s 10.0.0.1 -j ACCEPT'
+check "an allow after a SOURCE-scoped deny is live"  found 22 \
+    '-A ufw-user-input -s 203.0.113.9 -j DROP' \
+    '-A ufw-user-input -p tcp --dport 22 -j ACCEPT'
+check "a udp allow is not SSH"                  none 22 \
+    '-A ufw-user-input -p udp --dport 22 -j ACCEPT'
+check "ufw limit is permission"                 found 22 \
+    '-A ufw-user-input -p tcp --dport 22 -j ufw-user-limit-accept'
+check "iptables 1.8.2 prints -p 6"              found 22 \
+    '-A ufw-user-input -p 6 -m tcp --dport 22 -j ACCEPT'
 
 if [ "$fail" -eq 0 ]; then
     echo "ok  ssh-detect self-test: the matcher finds every form of SSH permission"

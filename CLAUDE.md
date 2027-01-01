@@ -52,7 +52,7 @@ rule chains into Docker's `DOCKER-USER` hook.
    answer the same question, one of them is already wrong.
 7. **A check that cannot fail is not a check.** Every gate here has been run against a
    deliberately broken input to prove it fires — `invariant-selftest.sh`,
-   `ssh-detect-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
+   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
 ## Tests run in GitHub Actions only
@@ -122,6 +122,8 @@ installed.
 | **mixed iptables backends** | the kernel evaluates **both**, and a `DROP` in either wins. Switching the alternative does NOT move existing rules. This is what made the legacy CI leg fail for days while the stanza it wrote was correct; `nft flush ruleset` after the switch fixed it. Hardest failure here to see from outside — everything looks wired and nothing flows |
 | **iptables-legacy itself** | works, everywhere we claim support: green on Debian 10/11/12/13 and Ubuntu 22.04/24.04, iptables 1.8.2 through 1.8.11 — on the runner's kernel and, for Debian, on each release's own kernel under KVM. The earlier failure was the mixed-backend runner above, not legacy |
 | `ufw allow in on <iface>` | writes `-A ufw-user-input -i wg0 -j ACCEPT` — **no `--dport` at all**. Matching SSH rules on `--dport` alone reads such a host as "no SSH rule"; `rescue` then opened port 22 to the world. Measured |
+| systemd's socket property is `Listen` | `systemctl show ssh.socket -p ListenStream` prints **nothing and exits 0** on systemd 257 (`Listen=[::]:22 (Stream)` is the real form), so socket-activation detection never once worked. And an **inactive** `ssh.socket` still reports its port: Debian ships one saying 22. Believe only an active socket |
+| a global set inside `$(...)` | is lost: the function ran in a subshell. `SSH_PORTS="$(detect_ssh_ports)"` threw away `SSH_SRC`, so rescue's "this is a GUESS" warning could never fire. Call such functions plainly |
 | self-heal's syslog tag | `ufw-docker-selfheal`, **not** `ufw-docker`. Grepping the latter returns "No entries" and hides the evidence |
 | `SELFHEAL_DELAY` (20s) | load-bearing, and now validated: a chain emptied at boot was caught exactly 20s later. Checking immediately would find everything fine every time, and the unit would be useless without ever looking broken |
 | cold boot | verified by observation, not declaration: wiring survives, the unit runs in the boot environment, leaves a healthy firewall alone, **and repairs a broken one**. Per push as an init boot (`tests/leg-coldboot.sh`); on real hardware, still manual (`tests/cold-boot-check.sh`) |
