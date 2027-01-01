@@ -31,11 +31,25 @@ jobs:
 
   publish:
     needs: gates          # <- the artifact cannot exist unless every leg was green
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04     # pinned, like every job in test.yml
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ github.event.inputs.tag || github.ref }}
+
+      - name: A manual run must be started from the tag it publishes
+        # The gates test the ref the run was started from; this job checks out
+        # the tag typed in the box. Started from main, those differ, and a tag
+        # nothing had tested could be published:
+        #     gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          TAG: ${{ github.event.inputs.tag }}
+        run: |
+          [ "$GITHUB_REF" = "refs/tags/$TAG" ] || {
+            echo "the gates ran on $GITHUB_REF, not on tag $TAG -- start this run from the tag" >&2
+            exit 1
+          }
 
       - name: The tag and VERSION must agree
         # Checked here as well as in the gates, because this is the job that

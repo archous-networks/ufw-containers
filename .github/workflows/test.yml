@@ -173,7 +173,7 @@ jobs:
       #     locked to a single kernel.
       #
       # Both are still modern kernels. Debian 10's own 4.19 is not reachable
-      # this way -- see docs/testing.md.
+      # this way; the `vm` job below boots it.
       fail-fast: false
       matrix:
         include:
@@ -402,7 +402,7 @@ jobs:
     #
     # The confound is real and worth stating: backend and kernel now vary
     # together, so a single red leg cannot by itself tell you which one did it.
-    # Two things resolve that. A kernel-specific fault hits all five legs of one
+    # Two things resolve that. A kernel-specific fault hits all six legs of one
     # backend, which is a distinctive signature; and the `bats` job runs the
     # identical configuration on both images as a deliberate control.
     runs-on: ${{ matrix.backend == 'nft' && 'ubuntu-24.04' || 'ubuntu-22.04' }}

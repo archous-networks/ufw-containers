@@ -136,7 +136,9 @@ kv "listening"       "$(ss -lntH 2>/dev/null | awk '{print $4}' | sed 's/.*://' 
 # emits both. Capture first, then decide.
 _sock=$(systemctl is-enabled ssh.socket 2>/dev/null)
 kv "ssh.socket"      "${_sock:-n/a}"
-kv "ssh.socket ports" "$(systemctl show ssh.socket -p ListenStream --value 2>/dev/null | tr '\n' ' ')"
+# The property is `Listen`; asking for `ListenStream` prints nothing on current
+# systemd. An inactive socket still reports a port, hence the state beside it.
+kv "ssh.socket ports" "$(systemctl show ssh.socket -p ActiveState -p Listen -p ListenStream 2>/dev/null | tr '\n' ' ')"
 
 hdr "ufw-docker, if already present"
 kv "binary"        "$( [ -x /usr/local/sbin/ufw-docker ] && /usr/local/sbin/ufw-docker --version 2>/dev/null || echo '(not installed)')"
@@ -146,6 +148,8 @@ if [ -f /etc/ufw/before.init ]; then
         kv "before.init" "ours"
     elif [ -f /usr/share/ufw/before.init ] && cmp -s /etc/ufw/before.init /usr/share/ufw/before.init; then
         kv "before.init" "stock, untouched"
+    elif grep -qE '^[^#]*-F DOCKER-USER' /etc/ufw/before.init 2>/dev/null; then
+        kv "before.init" "operator's own, empties DOCKER-USER — install accepts it if executable"
     else
         kv "before.init" "CUSTOMISED BY OPERATOR — install would refuse"
     fi
