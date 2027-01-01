@@ -61,7 +61,7 @@ case "$DOCKER_FROM" in distro|ce) ;; *) echo "docker source must be 'distro' or 
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
-WORK="${VM_WORK_DIR:-${RUNNER_TEMP:-/tmp}/ufw-docker-vm-$DISTRO-$BACKEND}"
+WORK="${VM_WORK_DIR:-${RUNNER_TEMP:-/tmp}/ufw-containers-vm-$DISTRO-$BACKEND}"
 SSH_PORT="${VM_SSH_PORT:-2222}"
 MEM="${VM_MEM_MB:-4096}"
 CPUS="${VM_CPUS:-2}"
@@ -150,10 +150,10 @@ qemu-img create -q -f qcow2 -b "$BASE_IMG" -F qcow2 "$OVERLAY" 20G || exit 1
 
 say "cloud-init seed"
 rm -f "$KEY" "$KEY.pub"
-ssh-keygen -q -t ed25519 -N '' -f "$KEY" -C ufw-docker-vm-leg
+ssh-keygen -q -t ed25519 -N '' -f "$KEY" -C ufw-containers-vm-leg
 cat > "$WORK/user-data" <<EOF
 #cloud-config
-hostname: ufw-docker-vm
+hostname: ufw-containers-vm
 users:
   - name: debian
     sudo: ALL=(ALL) NOPASSWD:ALL
@@ -162,7 +162,7 @@ users:
       - $(cat "$KEY.pub")
 ssh_pwauth: false
 EOF
-printf 'instance-id: ufw-docker-vm\nlocal-hostname: ufw-docker-vm\n' > "$WORK/meta-data"
+printf 'instance-id: ufw-containers-vm\nlocal-hostname: ufw-containers-vm\n' > "$WORK/meta-data"
 cloud-localds "$WORK/seed.img" "$WORK/user-data" "$WORK/meta-data" || exit 1
 
 say "boot the guest (KVM, $CPUS vcpu, ${MEM}MB)"
@@ -364,26 +364,24 @@ say "copy the working tree in"
 # handed to it as a plain file (below) or it silently skips.
 # shellcheck disable=SC2086
 git -C "$REPO" ls-files -z | tar -C "$REPO" --null -T - -cf - \
-    | ssh $SSH_OPTS debian@127.0.0.1 'mkdir -p ~/ufw-docker && tar -C ~/ufw-docker -xf -' || exit 1
+    | ssh $SSH_OPTS debian@127.0.0.1 'mkdir -p ~/ufw-containers && tar -C ~/ufw-containers -xf -' || exit 1
 
-PREV_REV="$(git -C "$REPO" log --format=%H -- ufw-docker 2>/dev/null | sed -n '2p')"
-if [ -n "$PREV_REV" ]; then
-    # shellcheck disable=SC2086
-    if git -C "$REPO" show "$PREV_REV:ufw-docker" 2>/dev/null \
-        | ssh $SSH_OPTS debian@127.0.0.1 'cat > ~/ufw-docker/tests/.prev-ufw-docker'; then
-        vssh 'chmod 0755 ~/ufw-docker/tests/.prev-ufw-docker'
-        say "previous revision ${PREV_REV:0:7} placed for the upgrade test"
-    fi
-else
-    say "NOTE no previous revision in git; the upgrade-from-real-release test will skip"
-fi
+# `prev` is the revision before this one; `legacy` is the last release under the
+# old name. CI must have both: without them the upgrade tests have nothing to
+# upgrade from, so a missing one stops the leg rather than skipping quietly.
+for which in prev legacy; do
+    # shellcheck disable=SC2086,SC2029
+    "$REPO/tests/prev-revision.sh" "$which" \
+        | ssh $SSH_OPTS debian@127.0.0.1 "cat > ~/ufw-containers/tests/.prev-$which && chmod 0755 ~/ufw-containers/tests/.prev-$which" \
+        || { echo "could not place the $which revision for the upgrade tests (needs full history and tags)"; exit 1; }
+done
 
 say "prepare the suite"
 vssh 'set -e
-    sudo install -m 0755 ~/ufw-docker/ufw-docker /usr/local/sbin/ufw-docker
+    sudo install -m 0755 ~/ufw-containers/ufw-containers /usr/local/sbin/ufw-containers
     sudo ufw allow 22/tcp >/dev/null
     sudo ufw --force enable >/dev/null
-    sudo touch /etc/ufw-docker-tests-allowed
+    sudo touch /etc/ufw-containers-tests-allowed
     sudo ufw status verbose
 ' || exit 1
 
@@ -396,12 +394,12 @@ say "run the suite"
 # file, and we poll for that file. Losing SSH mid-run becomes a reconnect
 # rather than a verdict.
 vssh 'set -e
-    cd ~/ufw-docker
+    cd ~/ufw-containers
     HOST_IP=$(ip -4 -br addr show scope global | awk "NR==1{print \$3}" | cut -d/ -f1)
     echo "probing $HOST_IP"
     rm -f ~/suite.rc ~/suite.log
     setsid sh -c "
-        cd \$HOME/ufw-docker
+        cd \$HOME/ufw-containers
         HOST_IP=$HOST_IP sudo -E env HOST_IP=$HOST_IP tests/run.sh --tap > \$HOME/suite.log 2>&1
         echo \$? > \$HOME/suite.rc
     " </dev/null >/dev/null 2>&1 &

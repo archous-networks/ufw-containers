@@ -25,26 +25,27 @@ for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
 |---|---|
 | `ssh-detect-selftest.sh` | which rules permit a port: interface, source, range, multiport, limit, deny |
 | `ssh-access-selftest.sh` | what is decided from that: sshd's port, `status`'s verdict, whether self-heal runs `rescue`, and the order `rescue` replays rules in |
+| `rename-selftest.sh` | a 1.x host is recognised and moved, and the other `ufw-docker` project's files are not |
 | `before-init-selftest.sh` | who owns `before.init`, and that the snippet `install` prints satisfies `install` |
 | `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
 | `invariant-selftest.sh` | the suite's operator-rule check really fires |
 | `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
 
-The first three take a path to another copy of `ufw-docker`, which is how to check that
+The first four take a path to another copy of `ufw-containers`, which is how to check that
 they fail on a broken one.
 
 ## Two rules, both learned by breaking a host
 
 ### 1. Nothing else may touch the firewall while they run
 
-Not another run, not a manual `ufw-docker install`, not an `ufw` command in another shell.
+Not another run, not a manual `ufw-containers install`, not an `ufw` command in another shell.
 
 This produced a *convincing, entirely fictitious* bug during development: a manual
 disable/enable check run alongside a background suite showed the wiring lost **3 times out
 of 3**, because the suite's teardown was stripping the stanza between the install and the
 check. Run cleanly it is fine.
 
-`tests/run.sh` holds `/var/lock/ufw-docker-tests`, so a second run refuses to start.
+`tests/run.sh` holds `/var/lock/ufw-containers-tests`, so a second run refuses to start.
 
 ### 2. Do not kill the run
 
@@ -55,7 +56,7 @@ inactive with 6 of 11 logging chains and no SSH rule. `tests/run.sh` traps
 If a run dies in a way that escapes even that (`SIGKILL`, power loss):
 
 ```bash
-sudo ufw-docker rescue
+sudo ufw-containers rescue
 ```
 
 ## The probe must not be a container
@@ -123,7 +124,7 @@ measuring a failure is a trap.
   `awk '/re/{n++} END{print n+0}'` — one exit status, one line.
 - **`cmd | grep -q x` under `set -o pipefail` reports failure ON A MATCH.** grep exits
   immediately, the producer takes SIGPIPE and exits 141, and pipefail adopts that. The
-  same construct *also* adopts the producer's own exit status, so `ufw-docker status |
+  same construct *also* adopts the producer's own exit status, so `ufw-containers status |
   grep -q 'IPv4 wired'` is false whenever any unrelated check is red. Both inverted real
   results in the leg phases. Capture the output, discard the status, match with `case` —
   the phases share a `says()` helper that does exactly this.
@@ -216,7 +217,7 @@ They run the suite only, not the three phases below, and there are none for Ubun
 
 ### Upgrading over an existing stanza
 
-The most common thing that will ever happen to a deployed host is a newer `ufw-docker` run
+The most common thing that will ever happen to a deployed host is a newer `ufw-containers` run
 over a firewall an older one already wired. Nothing tested it until now; every test started
 from a clean host, which is the one state no production box is in after its first install.
 
@@ -232,9 +233,9 @@ Four tests, in increasing order of how much they assume:
 | exactly ONE stanza | a planted older stanza is replaced, not appended beside |
 | no surviving rules | a rule only the old stanza had (`192.0.2.0/24`, TEST-NET-1, which no bridge will ever use) is gone from the file **and** from the live chain |
 | no jump accumulation | three installs in a row leave the `DOCKER-USER` jump count identical — more jumps is not an error any check looks for |
-| the real previous revision | the same thing with the actual prior revision of `ufw-docker`, read out of git, so the "before" state is one that genuinely existed |
+| the real previous revision | the same thing with the actual prior revision of `ufw-containers`, read out of git, so the "before" state is one that genuinely existed |
 
-The last one takes `git log -- ufw-docker | sed -n 2p` rather than a pinned SHA: "the
+The last one asks `tests/prev-revision.sh prev` rather than pinning a SHA: "the
 revision before this one" is both the realistic upgrade and a target that stays correct as
 history grows. It needs `fetch-depth: 0` — a shallow clone has no previous revision, and
 the test would skip silently on every run.
@@ -432,26 +433,26 @@ the mount. Four tests failed with no hint of a filesystem being involved. The le
 
 **`net.netfilter.nf_log_all_netns` defaults to 0.** Netfilter `LOG` calls reach the kernel
 ring buffer **only from the initial network namespace**. So inside a leg the stanza's
-`[UFW DOCKER BLOCK]` rule fires, the packet is correctly dropped, and *nothing is ever
+`[UFW CONTAINER BLOCK]` rule fires, the packet is correctly dropped, and *nothing is ever
 logged*. It reads exactly like broken logging. It is a global sysctl that does not exist
 inside the container's `/proc/sys` at all, so `container-leg.sh` sets it on the host and
 puts it back afterwards.
 
 **The kernel ring buffer is not namespaced.** Which means a leg's `journalctl -k` reads
-the *host's* dmesg, including the host's own `[UFW DOCKER BLOCK]` lines. The logging test
+the *host's* dmesg, including the host's own `[UFW CONTAINER BLOCK]` lines. The logging test
 used to grep for the prefix alone and would have passed on evidence it did not produce.
 It now requires its own packet (`SRC=10.97.0.2 … DPT=19089`), and `container-leg.sh` takes
-`/var/lock/ufw-docker-leg` so two legs cannot run side by side on one machine and pass on
+`/var/lock/ufw-containers-leg` so two legs cannot run side by side on one machine and pass on
 each other's log lines. In CI each leg gets its own runner, so the lock never engages
 there — it is for the developer running several by hand, which is precisely when it would
 have been missed.
 
 ### It does not touch the host's firewall
 
-Unlike `tests/run.sh`, this needs no `/etc/ufw-docker-tests-allowed` marker. Netfilter
+Unlike `tests/run.sh`, this needs no `/etc/ufw-containers-tests-allowed` marker. Netfilter
 state is **per network namespace**, and the container has its own — so a leg enabling ufw,
 flushing chains and restarting a daemon is confined to it. Verified by running
-`ufw-docker status` on the development host mid-leg: healthy and unchanged throughout.
+`ufw-containers status` on the development host mid-leg: healthy and unchanged throughout.
 
 Three things *are* host-wide, because they are not namespaced, and all three are named
 rather than left to be discovered:
@@ -508,7 +509,7 @@ sudo tee /etc/docker/daemon.json <<'JSON'
 { "ipv6": true, "ip6tables": true, "fixed-cidr-v6": "fd00:dead:beef::/64" }
 JSON
 sudo systemctl restart docker
-sudo ufw-docker install        # pick up the new v6 subnet
+sudo ufw-containers install        # pick up the new v6 subnet
 ```
 
 **No global IPv6 on the host is required**, and this was set up on a host that has none.
@@ -529,17 +530,17 @@ not care which of the host's addresses the client aimed at.
 ## The suite refuses to run on an unmarked host
 
 ```
-sudo touch /etc/ufw-docker-tests-allowed
+sudo touch /etc/ufw-containers-tests-allowed
 ```
 
 Without it, `tests/run.sh` explains what it would do to the box and stops.
 
-**This restricts the test suite, not the tool.** `ufw-docker` itself is *for* production
+**This restricts the test suite, not the tool.** `ufw-containers` itself is *for* production
 Docker hosts. The suite is a different matter: over a full run it restarts the Docker
 daemon, flushes and rebuilds ufw's chains, and opens and closes ports.
 
 A per-host marker rather than an environment variable, deliberately. The realistic
-accident is not a user — deployments download the single `ufw-docker` file and never see
+accident is not a user — deployments download the single `ufw-containers` file and never see
 this directory. It is one of us running a familiar command in the wrong SSH session, and
 an env var travels in shell history and muscle memory, which is exactly the failure. A
 file does not travel.
@@ -554,7 +555,7 @@ Those are different promises, and for a long time only the first was kept.
 
 What the suite legitimately changed and never put back:
 
-- **ufw-docker's install state.** `teardown_file` ends in `remove --force`, so a host that
+- **ufw-containers's install state.** `teardown_file` ends in `remove --force`, so a host that
   *had* the stanza installed was handed back without it. That is how the development host
   was found unwired.
 - **Rules on ports the suite drives.** On a UISP box those are not spare ports. The
@@ -584,7 +585,7 @@ while the chains are not, which is the whole failure mode `rescue` exists for.
 
 > ⚠️ **The unit was missing from this list, and the restore reported success anyway.** Five
 > consecutive runs printed `host state matches the pre-suite snapshot` while
-> `ufw-docker-selfheal.service` was gone from the host, because a fingerprint cannot notice
+> `ufw-containers-selfheal.service` was gone from the host, because a fingerprint cannot notice
 > what it does not hash. It was found by asking "is this host ready to reboot?", not by any
 > test. **If you give the suite the power to change something new, add it to `fingerprint()`
 > in the same commit** — a restore that silently under-reports is worse than no restore,
@@ -593,7 +594,7 @@ while the chains are not, which is the whole failure mode `rescue` exists for.
 **This runs in CI too, deliberately.** Making it local-only would leave the restore path
 untested by the one thing that runs on every push, and a behaviour that differs between CI
 and the development host is precisely the shape of bug that cost this project two cancelled
-runs. `UFW_DOCKER_NO_RESTORE=1` skips it.
+runs. `UFW_CONTAINERS_NO_RESTORE=1` skips it.
 
 ### The suite owns its service container, and its port
 
@@ -670,7 +671,7 @@ firewall as proof that the unit had fixed it.
 The condition the unit actually exists for is: **ufw applies the stanza, and then
 something flushes `DOCKER-USER` afterwards** — which is exactly what a Docker daemon
 starting after ufw does. So `arm` now installs a one-shot saboteur unit ordered
-`After=docker.service` and `Before=ufw-docker-selfheal.service`, which recreates that
+`After=docker.service` and `Before=ufw-containers-selfheal.service`, which recreates that
 ordering on the next boot and nothing else.
 
 Consequences for how it behaves:
@@ -696,8 +697,8 @@ It also refuses to pass if `/proc/sys/kernel/random/boot_id` is unchanged — "s
 reboot" without a reboot is the purest form of a test that passes for the wrong reason,
 and this suite has now shipped four of those.
 
-**And it reads the right journal tag.** `cmd_selfheal` logs as `ufw-docker-selfheal`, not
-`ufw-docker`; the first version grepped the latter, printed "No entries", and hid the one
+**And it reads the right journal tag.** `cmd_selfheal` logs as `ufw-containers-selfheal`, not
+`ufw-containers`; the first version grepped the latter, printed "No entries", and hid the one
 piece of evidence that mattered.
 
 A failure here is a *finding*, not an inconvenience: it would mean the unit's ordering is

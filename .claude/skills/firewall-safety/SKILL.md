@@ -1,6 +1,6 @@
 ---
 name: firewall-safety
-description: Safety protocol for changing or testing firewall rules on a live host over SSH. Use when editing ufw/iptables/nftables rules, running the ufw-docker test suite, or doing anything that could sever the connection you are working over.
+description: Safety protocol for changing or testing firewall rules on a live host over SSH. Use when editing ufw/iptables/nftables rules, running the ufw-containers test suite, or doing anything that could sever the connection you are working over.
 ---
 
 # Changing a firewall on the host you are connected to
@@ -12,7 +12,7 @@ Everything below came from doing it wrong on a real host.
 
 1. **Confirm the break-glass path exists and works.**
    ```bash
-   ls -l /usr/local/sbin/ufw-docker && /usr/local/sbin/ufw-docker rescue --help | head -1
+   ls -l /usr/local/sbin/ufw-containers && /usr/local/sbin/ufw-containers rescue --help | head -1
    ```
    If there is no rescue path, create one *first*.
 2. **Know how the current SSH rule is expressed**, so you can tell "restored" from
@@ -47,7 +47,7 @@ Everything below came from doing it wrong on a real host.
 
 ## Do not test on a host you care about when you do not have to
 
-**On the ufw-docker maintenance host, run none of the suite, not even the legs below.**
+**On the ufw-containers maintenance host, run none of the suite, not even the legs below.**
 It is a production box. Push and read CI instead; `tests/lint-*.sh` and
 `tests/*-selftest.sh` are the only checks to run there. Upgrading the installed tool is a
 live change too: `install --dry-run`, back up the binary, install it, run `install`, and
@@ -64,7 +64,7 @@ Three things there are still host-wide, because they are not namespaced:
   it, netfilter `LOG` from a non-initial namespace is silently discarded.
 - kernel modules (`ip_tables` and friends), which it loads and does not unload.
 - the kernel ring buffer, which a leg reads. Two legs on one machine can pass on each
-  other's log lines, which is why the script takes `/var/lock/ufw-docker-leg`.
+  other's log lines, which is why the script takes `/var/lock/ufw-containers-leg`.
 
 After the suite, the same script runs three phases bats cannot: concurrency
 (`leg-load.sh`), a rootless daemon beside the rootful one (`leg-rootless.sh`), and an
@@ -102,8 +102,8 @@ Rules existing is not the same as traffic being filtered.
 
 From a console:
 ```bash
-sudo ufw-docker rescue          # replays YOUR SSH rules first, then rebuilds ufw
-sudo ufw-docker rescue --open   # last resort: firewall off
+sudo ufw-containers rescue          # replays YOUR SSH rules first, then rebuilds ufw
+sudo ufw-containers rescue --open   # last resort: firewall off
 ```
 `rescue` invents no access: if ufw never had an SSH rule, only `--open` gets you in.
 Then re-wire deliberately; a recovered host is usually left unfiltered on purpose.

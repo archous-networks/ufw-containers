@@ -1,6 +1,6 @@
-# ufw-docker
+# ufw-containers
 
-[![test](https://github.com/archous-networks/ufw-docker/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/archous-networks/ufw-docker/actions/workflows/test.yml)
+[![test](https://github.com/archous-networks/ufw-containers/actions/workflows/test.yml/badge.svg?branch=main)](https://github.com/archous-networks/ufw-containers/actions/workflows/test.yml)
 
 <!-- The badge above is a GitHub-native URL, so it needs no third party.
      It reports one bit: did the last run of the whole matrix pass. The
@@ -12,17 +12,17 @@
 Make plain `ufw allow` and `ufw deny` actually govern **Docker-published ports**.
 
 ```bash
-curl -fsSL https://github.com/archous-networks/ufw-docker/releases/latest/download/ufw-docker \
-  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/download/ufw-containers \
+  | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
 
-sudo ufw-docker install
+sudo ufw-containers install
 sudo ufw deny 8089/tcp      # ...and this now genuinely closes it
 ```
 
 That URL is a **release**, not the tip of `main`. Installing from `main` means whatever
 commit happened to be there when you ran it — possibly one mid-push — on a tool that
 rewrites your firewall. Pin a version with
-`releases/download/v1.0.2/ufw-docker`. → [releases.md](docs/releases.md)
+`releases/download/v2.0.0/ufw-containers`. → [releases.md](docs/releases.md)
 
 One file. No new commands to learn — you keep using `ufw`.
 
@@ -34,6 +34,9 @@ There is an older, well-known project called
 [`ufw-docker`](https://github.com/chaifeng/ufw-docker) by Chaiwat Suttipongsakul. **This is
 not it, not a fork of it, and contains none of its code.** Everything here was derived
 from reading ufw's own source on a running host and testing against a live firewall.
+
+This project was itself called `ufw-docker` until 2.0.0, and was renamed to end the mix-up.
+If you have 1.x, [upgrading moves it for you](docs/operations.md#upgrading-from-ufw-docker-1x).
 
 Both use `DOCKER-USER`, because Docker documents it as *the* hook for filtering container
 traffic. Agreeing on that is not derivation.
@@ -47,7 +50,7 @@ traffic. Agreeing on that is not derivation.
 Both end up matching an address, because iptables matches addresses and not names. The
 difference is who resolves it: theirs takes a container name, here you write the address
 yourself. That is why static IPAM is the documented shape — see
-[per-container.md](docs/per-container.md), and `ufw-docker containers` flags containers on
+[per-container.md](docs/per-container.md), and `ufw-containers containers` flags containers on
 dynamic addresses, the ones a rule cannot safely name. Targeting a container's address and
 its **container** port sidesteps the [remapped-port caveat](docs/caveats.md) here too.
 
@@ -90,7 +93,7 @@ the *published* port, so a remapped port needs a rule for each family.
 | [The self-heal service](docs/self-heal.md) | boot-time repair, what it checks, opting out |
 | [`rescue`](docs/rescue.md) | break-glass: what it does to your SSH exposure |
 | [Day-to-day operation](docs/operations.md) | `--dry-run`, `status --rules`, versions, backups, when to re-run `install` |
-| [Logging](docs/logging.md) | `[UFW DOCKER BLOCK]`, the audit trail, and what is recorded where |
+| [Logging](docs/logging.md) | `[UFW CONTAINER BLOCK]`, the audit trail, and what is recorded where |
 | [Rule scoping](docs/scoping.md) | which rules reach the host, which reach containers |
 | [Per-container rules](docs/per-container.md) | targeting one container rather than a port |
 | [Where a WAF fits](docs/waf.md) | why an edge WAF is not a substitute, and why this tool is what makes one worth having |
@@ -108,23 +111,23 @@ the *published* port, so a remapped port needs a rule for each family.
 
 | | |
 |---|---|
-| `sudo ufw-docker install` | wire it up. Safe to re-run; that is how you pick up new subnets or a new version |
-| `sudo ufw-docker install --dry-run` | print the exact stanza it would write — changes nothing |
-| `sudo ufw-docker install --no-selfheal` | …without the boot-repair unit |
-| `sudo ufw-docker status` | what is wired and whether it is healthy. **Exit 1 = needs attention** |
-| `sudo ufw-docker status --rules` | …and the rules containers are actually judged by |
-| `sudo ufw-docker status --json` | the same report, machine-readable, for monitoring |
-| `sudo ufw-docker status --counters` | …and `DOCKER-USER` packet counts — the cheapest signal of *wired but filtering nothing* |
-| `sudo ufw-docker install --unsupported --force` | install anyway on an environment we have **not** proven |
-| `sudo ufw-docker containers` | container addresses, for per-container rules |
-| `sudo ufw-docker platforms` | the platforms this is proven on, and whether this host is one |
-| `sudo ufw-docker remove` | preview the undo — changes nothing |
-| `sudo ufw-docker remove --force` | actually undo it |
-| `sudo ufw-docker remove --force --include-backups` | …and delete the backups too |
-| `sudo ufw-docker remove --force --purge` | …and delete the binary too (it is kept by default, so `rescue` stays available) |
-| `sudo ufw-docker rescue` | get back in after a bad state |
-| `ufw-docker --version` | the version; the installed stanza records the one that wired the host |
-| `ufw-docker <cmd> --help` | flags and caveats for that subcommand — works without `sudo` |
+| `sudo ufw-containers install` | wire it up. Safe to re-run; that is how you pick up new subnets or a new version |
+| `sudo ufw-containers install --dry-run` | print the exact stanza it would write — changes nothing |
+| `sudo ufw-containers install --no-selfheal` | …without the boot-repair unit |
+| `sudo ufw-containers status` | what is wired and whether it is healthy. **Exit 1 = needs attention** |
+| `sudo ufw-containers status --rules` | …and the rules containers are actually judged by |
+| `sudo ufw-containers status --json` | the same report, machine-readable, for monitoring |
+| `sudo ufw-containers status --counters` | …and `DOCKER-USER` packet counts — the cheapest signal of *wired but filtering nothing* |
+| `sudo ufw-containers install --unsupported --force` | install anyway on an environment we have **not** proven |
+| `sudo ufw-containers containers` | container addresses, for per-container rules |
+| `sudo ufw-containers platforms` | the platforms this is proven on, and whether this host is one |
+| `sudo ufw-containers remove` | preview the undo — changes nothing |
+| `sudo ufw-containers remove --force` | actually undo it |
+| `sudo ufw-containers remove --force --include-backups` | …and delete the backups too |
+| `sudo ufw-containers remove --force --purge` | …and delete the binary too (it is kept by default, so `rescue` stays available) |
+| `sudo ufw-containers rescue` | get back in after a bad state |
+| `ufw-containers --version` | the version; the installed stanza records the one that wired the host |
+| `ufw-containers <cmd> --help` | flags and caveats for that subcommand — works without `sudo` |
 
 Both `install` and `remove` preview before they change anything, and `install` parses the
 stanza it generated before writing a byte of it.
@@ -141,13 +144,13 @@ sudo ufw route allow to any port 8089 proto tcp    # also honoured
 `status` is cron-friendly:
 
 ```
-*/30 * * * * root /usr/local/sbin/ufw-docker status >/dev/null || logger -t ufw-docker "needs attention"
+*/30 * * * * root /usr/local/sbin/ufw-containers status >/dev/null || logger -t ufw-containers "needs attention"
 ```
 
 …and `--json` gives monitoring something better than an exit code:
 
 ```bash
-ufw-docker status --json | jq -r 'select(.healthy|not) | .checks[] | select(.level=="bad") | .message'
+ufw-containers status --json | jq -r 'select(.healthy|not) | .checks[] | select(.level=="bad") | .message'
 ```
 
 ## It refuses environments it has not been proven on
@@ -157,7 +160,7 @@ never been verified. Two kinds of check:
 
 - **the platform matrix** — distro, major version and iptables backend must match a row
   that something actually proved. See [supported.md](docs/supported.md), or run
-  `ufw-docker platforms`.
+  `ufw-containers platforms`.
 - **mechanism checks**, regardless of platform — rules present in *both* iptables
   backends, Docker Swarm, a rootless-only daemon, a `DOCKER-USER` that `FORWARD` does
   not reach, ufw's files not where ufw says they are, or **Docker's nftables firewall
@@ -190,11 +193,11 @@ warns but stays green, so the exit code remains worth reading.
 > got the bytes we published — plain shell, no dependencies:
 > ```bash
 > cd "$(mktemp -d)"
-> base=https://github.com/archous-networks/ufw-docker/releases/latest/download
-> curl -fsSLO $base/ufw-docker
+> base=https://github.com/archous-networks/ufw-containers/releases/latest/download
+> curl -fsSLO $base/ufw-containers
 > curl -fsSLO $base/SHA256SUMS
-> sha256sum -c SHA256SUMS      # must say: ufw-docker: OK
-> less ufw-docker
+> sha256sum -c SHA256SUMS      # must say: ufw-containers: OK
+> less ufw-containers
 > ```
 > A checksum proves you got what we published. It does **not** prove who published it —
 > only a signature would, and there is not one yet.
@@ -202,8 +205,8 @@ warns but stays green, so the exit code remains worth reading.
 If anything goes wrong, from the console:
 
 ```bash
-sudo ufw-docker rescue            # restore
-sudo ufw-docker rescue --open     # last resort: firewall OFF, you are definitely back in
+sudo ufw-containers rescue            # restore
+sudo ufw-containers rescue --open     # last resort: firewall OFF, you are definitely back in
 ```
 
 It restores SSH **first**, replaying your own restricted rule rather than opening the
@@ -218,7 +221,7 @@ port. → [rescue.md](docs/rescue.md)
 <!-- GENERATED by tests/render-matrix.sh from CI results. Do not edit by hand. -->
 <!-- matrix-signature: 00b3343b2fe01ab392408a5eb5ed3f3766b5bf330487f563c5c5428fbdd1944d -->
 
-Every combination below runs on **every push**. Last updated 2026-12-16 20:53 UTC · [run 58](https://github.com/archous-networks/ufw-docker/actions/runs/49899033278), commit `9bb1ba5`.
+Every combination below runs on **every push**. Last updated 2026-12-16 20:53 UTC · [run 58](https://github.com/archous-networks/ufw-containers/actions/runs/49899033278), commit `9bb1ba5`.
 
 #### Virtual-machine legs — each distro's own kernel, booted under KVM
 
@@ -269,7 +272,7 @@ image carries no kernel. That difference is the reason both tables exist.
 | check | result | detail |
 |---|---|---|
 | shellcheck, syntax and 8 pure-logic gates | ✅ pass | invariant, functions, version, SSH matcher, firewall backend, ufw IPv6 switch, nothing identifying, platform matrix |
-| line coverage of ufw-docker | ✅ pass | 78.84% (734 of 931 executable lines) |
+| line coverage of ufw-containers | ✅ pass | 78.84% (734 of 931 executable lines) |
 
 > **The kernel column is the honest part of this table.** A container shares the
 > host's kernel — `debian:10` above is buster's userspace (iptables 1.8.2, its own

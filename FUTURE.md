@@ -85,7 +85,7 @@ repeatedly despite being told.
 **S2 · [verified] · possible feature**
 
 iptables matches addresses, not names. Targeting by **address** works today, is verified
-to survive a container recreate with static IPAM, and `ufw-docker containers` flags the
+to survive a container recreate with static IPAM, and `ufw-containers containers` flags the
 containers on dynamic addresses — the ones a rule cannot safely name.
 
 **Why deferred:** closing the dynamic case needs an `ipset` per container plus a
@@ -113,7 +113,7 @@ half held, the other did not, and the wrong half changes the advice:
   host*, not a DNAT. Its traffic arrives on `INPUT`, so ordinary ufw governs it.
   Measured: zero rules in `iptables-save` mention the port, and `ufw deny <port>` blocks
   it outright.
-- **"not mentioned" — true, and that was the actual defect.** `ufw-docker containers`
+- **"not mentioned" — true, and that was the actual defect.** `ufw-containers containers`
   printed an EMPTY table on a host with a rootless container publishing a port, and
   `status` said nothing at all. Someone auditing exposure with this tool read that as
   "nothing is listening here".
@@ -206,7 +206,7 @@ real load. Two of them turned out to be assumptions rather than limits.
 **Cold boot — now per push.** A leg runs systemd as pid 1, so `docker restart` is a
 genuine init boot: every unit re-runs, ordering is re-evaluated, `/run` is a fresh
 tmpfs. `tests/leg-coldboot.sh` arms the same saboteur `cold-boot-check.sh` uses —
-ordered `After=docker.service Before=ufw-docker-selfheal.service` — restarts the init,
+ordered `After=docker.service Before=ufw-containers-selfheal.service` — restarts the init,
 and asserts the unit saw the broken chain and repaired it.
 
 What it still does not cover, and the script says so in its header: there is **no kernel

@@ -10,7 +10,7 @@
 # subcommand. `bash -n` and shellcheck both pass on that code.
 set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
-FILE=${1:-ufw-docker}
+FILE=${1:-ufw-containers}
 rc=0
 
 defined=$(grep -oE '^[a-z_][a-z0-9_]*\(\)' "$FILE" | tr -d '()' | sort -u)
@@ -44,7 +44,7 @@ for sub in $(sed -n '/^case "${1:-}" in/,/^esac/p' "$FILE" \
 done
 
 # Every subcommand listed in the usage text must be dispatchable.
-for doc in $(sed -n '2,30p' "$FILE" | grep -oE '^#   ufw-docker [a-z]+' | awk '{print $3}' | sort -u); do
+for doc in $(sed -n '2,30p' "$FILE" | grep -oE '^#   ufw-containers [a-z]+' | awk '{print $3}' | sort -u); do
     grep -qE "^    ${doc}[)|]" "$FILE" || { echo "DOCUMENTED BUT NOT DISPATCHED: $doc" >&2; rc=1; }
 done
 

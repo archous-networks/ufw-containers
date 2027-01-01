@@ -3,8 +3,8 @@
 ## My container port is blocked and I do not know why
 
 ```bash
-sudo ufw-docker status
-journalctl -k | grep 'UFW DOCKER BLOCK' | tail
+sudo ufw-containers status
+journalctl -k | grep 'UFW CONTAINER BLOCK' | tail
 ```
 
 The log line names the destination port **after DNAT** — the container port. If you
@@ -15,9 +15,9 @@ published `8443:443`, the rule you need is `ufw allow 443`. See
 
 | check | |
 |---|---|
-| Is the tool wired? | `ufw-docker status` — "IPv4 wired (N jumps…)" |
+| Is the tool wired? | `ufw-containers status` — "IPv4 wired (N jumps…)" |
 | Is it a remapped port? | use the **container** port for v4; for v6 via `docker-proxy`, the **published** port too ([caveats](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port)) |
-| Was the drop logged `[UFW BLOCK]`, not `[UFW DOCKER BLOCK]`? | it took the `INPUT` path: v6 via `docker-proxy`, rootless, or `--network host`. Plain ufw rules on the published port decide it |
+| Was the drop logged `[UFW BLOCK]`, not `[UFW CONTAINER BLOCK]`? | it took the `INPUT` path: v6 via `docker-proxy`, rootless, or `--network host`. Plain ufw rules on the published port decide it |
 | Does it name a destination IP? | the **host's** address never matches; the **container's** does ([per-container.md](per-container.md)) |
 | Is it a new Docker network? | look for `SUBNET DRIFT` below |
 | Is it a `--network host` container? | ufw already governs it via INPUT |
@@ -32,7 +32,7 @@ SUBNET DRIFT — Docker networks not covered by the installed stanza:
 A network was created after `install`. Traffic to it is filtered by nothing.
 
 ```bash
-sudo ufw-docker install      # re-derives subnets; safe to re-run
+sudo ufw-containers install      # re-derives subnets; safe to re-run
 ```
 
 ## `ufw reload` broke my firewall
@@ -40,9 +40,9 @@ sudo ufw-docker install      # re-derives subnets; safe to re-run
 Almost certainly the `before.init` hook is missing.
 
 ```bash
-sudo ufw-docker status       # "before.init hook MISSING" is fatal
-sudo ufw-docker rescue
-sudo ufw-docker install
+sudo ufw-containers status       # "before.init hook MISSING" is fatal
+sudo ufw-containers rescue
+sudo ufw-containers install
 ```
 
 See [before-init.md](before-init.md).
@@ -52,17 +52,17 @@ See [before-init.md](before-init.md).
 From the console:
 
 ```bash
-sudo ufw-docker rescue
+sudo ufw-containers rescue
 ```
 
 It restores SSH first, replaying your own restricted rule rather than opening the port.
 Then check whether the self-heal unit should have caught it:
 
 ```bash
-journalctl -t ufw-docker-selfheal -b
+journalctl -t ufw-containers-selfheal -b
 ```
 
-If it is not installed, `sudo ufw-docker install` enables it.
+If it is not installed, `sudo ufw-containers install` enables it.
 
 ## `status` warns "ufw has no rule permitting SSH"
 
@@ -85,7 +85,7 @@ executable and re-run `install`. → [before-init.md](before-init.md#if-you-alre
 ufw's chains ended up in native nft syntax and iptables cannot touch them.
 
 ```bash
-sudo ufw-docker rescue       # step 3b handles this
+sudo ufw-containers rescue       # step 3b handles this
 ```
 
 Note this message **also** appears for a chain that simply does not exist, so it is not by
@@ -98,7 +98,7 @@ prevents is **silent**: `install` would succeed, `status` would report everythin
 and nothing would be filtered.
 
 ```bash
-sudo ufw-docker platforms     # the matrix, and where this host sits in it
+sudo ufw-containers platforms     # the matrix, and where this host sits in it
 ```
 
 The checks that can fail here:
@@ -122,7 +122,7 @@ after a backend switch; see [operations.md](operations.md#changing-the-iptables-
 To install anyway:
 
 ```bash
-sudo ufw-docker install --unsupported --force
+sudo ufw-containers install --unsupported --force
 ```
 
 Both flags are required — one flag is something you can paste from a forum post without
@@ -136,7 +136,7 @@ is a change nobody agreed to.
 ## I want this in a monitoring check, not prose
 
 ```bash
-ufw-docker status --json
+ufw-containers status --json
 ```
 
 Every check carries a stable `key`, so an alert names a condition instead of matching a
@@ -144,10 +144,10 @@ sentence that has changed wording several times in a single day.
 
 ```bash
 # everything currently wrong, by name
-ufw-docker status --json | jq -r '.checks[] | select(.level=="bad") | "\(.key): \(.message)"'
+ufw-containers status --json | jq -r '.checks[] | select(.level=="bad") | "\(.key): \(.message)"'
 
 # the two that mean "filtering silently is not happening"
-ufw-docker status --json | jq -e '.supported and (.checks[]|select(.key=="wired-v4").level=="ok")'
+ufw-containers status --json | jq -e '.supported and (.checks[]|select(.key=="wired-v4").level=="ok")'
 ```
 
 `bad` sets the exit code; `warn` is a thing to know, not a thing to page on.
@@ -155,7 +155,7 @@ ufw-docker status --json | jq -e '.supported and (.checks[]|select(.key=="wired-
 ## Wired, but is it actually filtering anything?
 
 ```bash
-sudo ufw-docker status --counters
+sudo ufw-containers status --counters
 ```
 
 "Wired but filtering nothing" is the quietest failure in this design. A zero is **not**
@@ -173,13 +173,13 @@ hook), not at boot.
 Suitable for cron:
 
 ```
-*/30 * * * * root /usr/local/sbin/ufw-docker status >/dev/null || logger -t ufw-docker "needs attention"
+*/30 * * * * root /usr/local/sbin/ufw-containers status >/dev/null || logger -t ufw-containers "needs attention"
 ```
 
 ## Which rules are actually deciding this?
 
 ```bash
-sudo ufw-docker status --rules
+sudo ufw-containers status --rules
 ```
 
 Lists `ufw-user-forward` then `ufw-user-input` — the two chains, in the order consulted,
@@ -190,7 +190,7 @@ ports are container ports. → [operations.md](operations.md), [scoping.md](scop
 ## Who wired this host, and when?
 
 ```bash
-sudo journalctl -t ufw-docker
+sudo journalctl -t ufw-containers
 ```
 
 One line per state-changing run. A `RESCUE invoked` line means somebody had to recover a
@@ -199,7 +199,7 @@ firewall that had gone wrong. → [logging.md](logging.md#the-audit-trail)
 ## I want to see what `install` would do before it does it
 
 ```bash
-sudo ufw-docker install --dry-run
+sudo ufw-containers install --dry-run
 ```
 
 Prints the exact stanza and changes nothing. → [operations.md](operations.md)
@@ -218,8 +218,8 @@ ufw logging is ON but ours is OFF — re-run install to match
 ## Undoing everything
 
 ```bash
-sudo ufw-docker remove              # preview
-sudo ufw-docker remove --force      # do it
+sudo ufw-containers remove              # preview
+sudo ufw-containers remove --force      # do it
 ```
 
 Your ufw rules are never touched — but they stop reaching containers. The preview says so,

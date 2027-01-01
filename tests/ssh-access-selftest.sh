@@ -9,10 +9,10 @@
 # the interesting hosts (interface-only SSH, no SSH rule, allow-then-deny) are
 # exactly the ones a live test must not turn its own host into.
 #
-#   tests/ssh-access-selftest.sh [path/to/ufw-docker]
+#   tests/ssh-access-selftest.sh [path/to/ufw-containers]
 set -uo pipefail
 REPO="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-TOOL="${1:-$REPO/ufw-docker}"
+TOOL="${1:-$REPO/ufw-containers}"
 for f in detect_ssh_ports ssh_rules_in ssh_permits_in ssh_access ufw_rules_lost replay_ssh unreplay_ssh; do
     # shellcheck disable=SC1090
     source <(sed -n "/^$f() {/,/^}/p" "$TOOL")

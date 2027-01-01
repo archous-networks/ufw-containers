@@ -111,8 +111,8 @@ Same reason as everywhere else — see [caveats.md](caveats.md#ports-are-matched
 
 ## Re-run install after adding a network
 
-A network created after `install` is covered by nothing. `ufw-docker status` detects that
-and exits non-zero; `ufw-docker install` fixes it.
+A network created after `install` is covered by nothing. `ufw-containers status` detects that
+and exits non-zero; `ufw-containers install` fixes it.
 
 ## What is NOT possible
 

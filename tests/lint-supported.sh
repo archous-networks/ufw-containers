@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 #
-# The platform matrix lives in `ufw-docker` because the preflight must read it
+# The platform matrix lives in `ufw-containers` because the preflight must read it
 # on a host that has only ever downloaded that one file. Humans, though, read
 # docs/supported.md -- so there are two copies, and two copies drift.
 #
@@ -14,7 +14,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
-TOOL="$REPO/ufw-docker"
+TOOL="$REPO/ufw-containers"
 DOC="$REPO/docs/supported.md"
 rc=0
 
@@ -42,7 +42,7 @@ while IFS='|' read -r label distro ver ufw backend docker by status; do
     case "$line" in
         *"$status"*) ;;
         *) echo "### STATUS DISAGREES for $label"
-           echo "    ufw-docker says: $status"
+           echo "    ufw-containers says: $status"
            echo "    docs say:        $line"
            rc=1 ;;
     esac
@@ -96,7 +96,7 @@ if [ "$rc" -eq 0 ]; then
     echo "ok  platform matrix and docs/supported.md agree ($n rows)"
 else
     echo
-    echo "The matrix is the heredoc in ufw-docker (supported_matrix)."
-    echo "'ufw-docker platforms' prints it as the tool sees it."
+    echo "The matrix is the heredoc in ufw-containers (supported_matrix)."
+    echo "'ufw-containers platforms' prints it as the tool sees it."
 fi
 exit $rc

@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 #
-# ufw-docker-survey — report what a host IS. Changes nothing.
+# ufw-containers-survey — report what a host IS. Changes nothing.
 #
-#   sudo ./ufw-docker-survey
+#   sudo ./ufw-containers-survey
 #
 # SAFE TO RUN ON PRODUCTION. Every command below reads; none writes. There is
 # no install path, no rule is added or removed, no service is restarted, and no
-# file outside stdout is touched. It is a separate file from `ufw-docker` on
+# file outside stdout is touched. It is a separate file from `ufw-containers` on
 # purpose: handing someone the real tool means trusting them to type the right
 # subcommand, and this one cannot do damage even if they do not.
 #
@@ -26,7 +26,7 @@ have() { command -v "$1" >/dev/null 2>&1; }
 hdr()  { printf '\n== %s\n' "$*"; }
 kv()   { printf '  %-28s %s\n' "$1" "${2:-(unknown)}"; }
 
-printf 'ufw-docker survey  —  %s  —  %s\n' "$(hostname 2>/dev/null)" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
+printf 'ufw-containers survey  —  %s  —  %s\n' "$(hostname 2>/dev/null)" "$(date -u '+%Y-%m-%dT%H:%M:%SZ')"
 
 # REFUSES without root, rather than running and being WRONG.
 #
@@ -140,11 +140,13 @@ kv "ssh.socket"      "${_sock:-n/a}"
 # systemd. An inactive socket still reports a port, hence the state beside it.
 kv "ssh.socket ports" "$(systemctl show ssh.socket -p ActiveState -p Listen -p ListenStream 2>/dev/null | tr '\n' ' ')"
 
-hdr "ufw-docker, if already present"
-kv "binary"        "$( [ -x /usr/local/sbin/ufw-docker ] && /usr/local/sbin/ufw-docker --version 2>/dev/null || echo '(not installed)')"
-kv "stanza"        "$(grep -o 'Managed by ufw-docker [0-9.]*' /etc/ufw/after.rules 2>/dev/null || echo '(none)')"
+hdr "ufw-containers, if already present"
+kv "binary"        "$( [ -x /usr/local/sbin/ufw-containers ] && /usr/local/sbin/ufw-containers --version 2>/dev/null || echo '(not installed)')"
+# 1.x was called ufw-docker. So is somebody else's tool, hence "a file".
+[ -e /usr/local/sbin/ufw-docker ] && kv "old name" "a file at /usr/local/sbin/ufw-docker ($(grep -qs 'ufw-docker-selfheal.service' /usr/local/sbin/ufw-docker && echo 'ours, 1.x' || echo 'not ours, or only a signpost'))"
+kv "stanza"        "$(grep -oE 'Managed by ufw-(containers|docker) [0-9.]*' /etc/ufw/after.rules 2>/dev/null || echo '(none)')"
 if [ -f /etc/ufw/before.init ]; then
-    if grep -q 'Managed by ufw-docker' /etc/ufw/before.init 2>/dev/null; then
+    if grep -qE 'Managed by ufw-(containers|docker)' /etc/ufw/before.init 2>/dev/null; then
         kv "before.init" "ours"
     elif [ -f /usr/share/ufw/before.init ] && cmp -s /etc/ufw/before.init /usr/share/ufw/before.init; then
         kv "before.init" "stock, untouched"

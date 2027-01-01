@@ -6,7 +6,7 @@ name: test
 #
 # ufw defaults to "allow outgoing", and the Actions agent talks outbound, so
 # enabling a default-deny-incoming firewall does not cut the job off. The suite
-# also calls `ufw-docker rescue` in teardown, so a failure cannot wedge the job.
+# also calls `ufw-containers rescue` in teardown, so a failure cannot wedge the job.
 on:
   push:
     branches: [ main ]
@@ -31,10 +31,12 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0     # rename-selftest reads the 1.0.1 release by tag
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: syntax
         run: |
-          for f in ufw-docker tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
+          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: the operator-rule invariant actually fires
@@ -72,6 +74,9 @@ jobs:
       - name: before.init instructions satisfy the check that printed them
         run: tests/before-init-selftest.sh
 
+      - name: a 1.x host is moved to the new name, and nobody else's file is
+        run: tests/rename-selftest.sh
+
       - name: Docker's firewall backend is classified correctly
         # moby's nftables backend has NO DOCKER-USER chain -- setupUserChains()
         # returns early when nftables is enabled -- so the whole design is
@@ -103,7 +108,7 @@ jobs:
 
       - name: the platform matrix and the docs agree
         # Two copies of the matrix exist on purpose -- the heredoc in
-        # `ufw-docker`, because the preflight must read it on a host that
+        # `ufw-containers`, because the preflight must read it on a host that
         # downloaded only that file, and docs/supported.md, because that is
         # what people read. Two copies drift. A docs row claiming `supported`
         # for something nothing has proven is the dangerous direction, so this
@@ -115,7 +120,7 @@ jobs:
         # the build -- and the file is clean at this level, so there is nothing
         # to grandfather in. Lower the severity rather than restoring `|| true`
         # if that ever stops being true.
-        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-docker tools/ufw-docker-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh
+        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh
 
       - name: Record this job's result for the README table
         if: always()
@@ -126,7 +131,7 @@ jobs:
           st=pass; [ "${{ job.status }}" = success ] || st=fail
           mkdir -p "$RUNNER_TEMP/result"
           printf 'lint\t%s\t-\t%s\t%s\t%s\t%s\n' \
-            'shellcheck, syntax and 10 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
+            'shellcheck, syntax and 11 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
             'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, nothing identifying, platform matrix' \
             > "$RUNNER_TEMP/result/lint.tsv"
 
@@ -196,7 +201,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The upgrade test installs THE PREVIOUS REVISION of ufw-docker out
+          # The upgrade test installs THE PREVIOUS REVISION of ufw-containers out
           # of git and runs the current one over it. A shallow clone has no
           # previous revision, so the test would skip -- quietly, on every run,
           # which is the shape of untested-but-green this suite keeps finding.
@@ -221,7 +226,7 @@ jobs:
         # --test` accepts `-j NOSUCHCHAIN` with rc=0 under nf_tables and is
         # expected to REJECT it under legacy. One test asserts the nft
         # behaviour, so if it fails here that is the finding, not a defect --
-        # see tests/ufw-docker.bats.
+        # see tests/ufw-containers.bats.
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq iptables nftables
@@ -286,10 +291,10 @@ jobs:
           rm -rf /tmp/bats-core
           bats --version
 
-      - name: Install ufw-docker
+      - name: Install ufw-containers
         # Installed BEFORE anything else so the suite teardown can always reach
         # it, including when a test fails early.
-        run: sudo install -m 0755 ufw-docker /usr/local/sbin/ufw-docker
+        run: sudo install -m 0755 ufw-containers /usr/local/sbin/ufw-containers
 
       # NOTE: there is deliberately no step here bringing up the container the
       # tests probe. There used to be, publishing 8089:8089, and the suite
@@ -311,7 +316,7 @@ jobs:
         # tests/run.sh refuses to run without this. Runners are disposable, so
         # the answer here is always yes -- but it has to be said out loud,
         # which is the whole point of the marker.
-        run: sudo touch /etc/ufw-docker-tests-allowed
+        run: sudo touch /etc/ufw-containers-tests-allowed
 
       - name: Run the suite
         # MEASURED, not guessed: ~4.5 min per nft leg for the suite (runs
@@ -376,7 +381,7 @@ jobs:
         # about two minutes, then the job sat for thirteen more and was
         # cancelled, taking the diagnostics with it.
         timeout-minutes: 5
-        run: sudo timeout 180 /usr/local/sbin/ufw-docker rescue || true
+        run: sudo timeout 180 /usr/local/sbin/ufw-containers rescue || true
 
   distro:
     # ── THE REAL-WORLD MATRIX ──────────────────────────────────────────────
@@ -530,7 +535,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          # The upgrade test reads the previous revision of `ufw-docker` out
+          # The upgrade test reads the previous revision of `ufw-containers` out
           # of git; a shallow clone has none and the test skips SILENTLY.
           fetch-depth: 0
 
@@ -575,7 +580,7 @@ jobs:
           if-no-files-found: warn
 
   coverage:
-    # ── LINE COVERAGE OF `ufw-docker` ──────────────────────────────────────
+    # ── LINE COVERAGE OF `ufw-containers` ──────────────────────────────────────
     # kcov traces bash through bats' subshells (verified), so this is the real
     # suite exercising the real tool, not a proxy.
     #
@@ -641,8 +646,8 @@ jobs:
             || sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -qq kcov || true
           command -v kcov && kcov --version || echo "NO KCOV -- coverage will report as skipped"
 
-      - name: Install ufw-docker
-        run: sudo install -m 0755 ufw-docker /usr/local/sbin/ufw-docker
+      - name: Install ufw-containers
+        run: sudo install -m 0755 ufw-containers /usr/local/sbin/ufw-containers
 
       - name: Allow SSH and enable ufw
         run: |
@@ -650,12 +655,12 @@ jobs:
           sudo ufw --force enable
 
       - name: Mark this runner as safe to disrupt
-        run: sudo touch /etc/ufw-docker-tests-allowed
+        run: sudo touch /etc/ufw-containers-tests-allowed
 
       - name: Run the suite under kcov
         id: cov
         # --include-pattern catches BOTH copies of the tool: the repo one most
-        # tests invoke and /usr/local/sbin/ufw-docker that the self-heal tests
+        # tests invoke and /usr/local/sbin/ufw-containers that the self-heal tests
         # use. --exclude-pattern keeps the .bats file itself out, or the suite
         # would be measuring its own coverage.
         #
@@ -675,8 +680,8 @@ jobs:
           set -o pipefail
           HOST_IP=$(ip -4 -br addr show scope global | awk 'NR==1{print $3}' | cut -d/ -f1)
           sudo env PATH="$PWD/tests/coverage-shim:$PATH" HOST_IP="$HOST_IP" kcov \
-            --include-pattern=ufw-docker \
-            --exclude-pattern=.bats,/tests/,/docs/,ufw-docker-prev \
+            --include-pattern=ufw-containers \
+            --exclude-pattern=.bats,/tests/,/docs/,ufw-containers-prev \
             --bash-dont-parse-binary-dir \
             "$RUNNER_TEMP/cov" tests/run.sh --tap 2>&1 | tail -40 || true
 
@@ -697,7 +702,7 @@ jobs:
           # Read THE TOOL'S OWN entry, not the report's aggregate.
           #
           # The upgrade test writes the previous revision to a temp file, and
-          # --include-pattern=ufw-docker matched that too -- so the report
+          # --include-pattern=ufw-containers matched that too -- so the report
           # carried two files and the aggregate blended them. `tail -1` then
           # picked the aggregate, publishing "57.79% (1065 of 1843)" when the
           # tool's real figure was 78.84% (734 of 931). Not a false green, but
@@ -717,13 +722,13 @@ jobs:
           # this table exists to prevent, committed by the table itself.
           if [ -z "$json" ] || [ "${tot:-0}" -eq 0 ]; then
             why="kcov produced no report"
-            [ -n "$json" ] && why="kcov attributed 0 executable lines to ufw-docker -- it could not trace the tool"
+            [ -n "$json" ] && why="kcov attributed 0 executable lines to ufw-containers -- it could not trace the tool"
             echo "COVERAGE UNAVAILABLE: $why"
-            printf 'coverage\tline coverage of ufw-docker\t-\t%s\t%s\tskip\t%s\n' \
+            printf 'coverage\tline coverage of ufw-containers\t-\t%s\t%s\tskip\t%s\n' \
               "$COV_RUNNER" "$(uname -r)" "$why" > "$RUNNER_TEMP/result/coverage.tsv"
           else
             echo "coverage: ${pct}% (${cov}/${tot} executable lines)"
-            printf 'coverage\tline coverage of ufw-docker\t-\t%s\t%s\tpass\t%s%% (%s of %s executable lines)\n' \
+            printf 'coverage\tline coverage of ufw-containers\t-\t%s\t%s\tpass\t%s%% (%s of %s executable lines)\n' \
               "$COV_RUNNER" "$(uname -r)" "${pct:-?}" "${cov:-?}" "$tot" > "$RUNNER_TEMP/result/coverage.tsv"
           fi
           cat "$RUNNER_TEMP/result/coverage.tsv"
@@ -747,7 +752,7 @@ jobs:
       - name: Always leave the runner sane
         if: always()
         timeout-minutes: 5
-        run: sudo timeout 180 /usr/local/sbin/ufw-docker rescue || true
+        run: sudo timeout 180 /usr/local/sbin/ufw-containers rescue || true
 
   matrix-table:
     # ── THE README STATUS TABLE ────────────────────────────────────────────

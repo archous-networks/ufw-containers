@@ -1,18 +1,18 @@
 # tools/
 
-## `ufw-docker-survey`
+## `ufw-containers-survey`
 
 Reports what a host **is**. Changes nothing.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/archous-networks/ufw-docker/main/tools/ufw-docker-survey \
-  -o /tmp/ufw-docker-survey && chmod +x /tmp/ufw-docker-survey
-sudo /tmp/ufw-docker-survey
+curl -fsSL https://raw.githubusercontent.com/archous-networks/ufw-containers/main/tools/ufw-containers-survey \
+  -o /tmp/ufw-containers-survey && chmod +x /tmp/ufw-containers-survey
+sudo /tmp/ufw-containers-survey
 ```
 
 **Safe on production.** Every command in it reads; none writes. There is no install path, no
 rule is added or removed, no service is restarted, nothing outside stdout is touched. It is a
-separate file from `ufw-docker` deliberately — handing someone the real tool means trusting
+separate file from `ufw-containers` deliberately — handing someone the real tool means trusting
 them to type the right subcommand, and this one cannot do damage even if they do not. It is
 short enough to read end to end before running, which is the point.
 

@@ -8,7 +8,7 @@ This matters most when a host service and a container use the **same port number
 ## Measured
 
 These numbers come from the suite, not from reasoning — `destination scopes a rule to the host or to a container, not both` in
-`tests/ufw-docker.bats`, which runs on every push. The ports below are the ones
+`tests/ufw-containers.bats`, which runs on every push. The ports below are the ones
 that test actually drives, so the claim is checkable rather than illustrative.
 
 A host service and a container both on port 19101 — the container publishing `19100:19101`,
@@ -61,7 +61,7 @@ sudo ufw deny to 172.20.0.10  port 80 proto tcp    # that container only
 | one container only | `ufw allow to <container-ip> port 80 proto tcp` |
 | one container, from one source | `ufw allow from 10.0.0.0/8 to <container-ip> port 80 proto tcp` |
 
-Container addresses: `sudo ufw-docker containers`. Pin them with IPAM first, or they
+Container addresses: `sudo ufw-containers containers`. Pin them with IPAM first, or they
 change on recreate — see [per-container.md](per-container.md).
 
 **Always the CONTAINER port**, never the published one. `18090:80` means `port 80`; a rule

@@ -60,12 +60,12 @@ They share the host's network namespace, so their traffic is `INPUT`, not `FORWA
 Ordinary ufw rules already govern them — correctly, and without this tool.
 
 The problem was never the behaviour, it was the **presentation**. Those containers have
-no address of their own, so `ufw-docker containers` dropped them entirely: you could not
+no address of their own, so `ufw-containers containers` dropped them entirely: you could not
 see the thing you could not target, and the natural conclusion was that this tool had
 silently missed them. They are now listed in their own section:
 
 ```
-on the HOST network — not governed by ufw-docker
+on the HOST network — not governed by ufw-containers
     prometheus-node-exporter
 
 These share the host's network namespace, so they have no address of
@@ -76,7 +76,7 @@ service, so your ORDINARY ufw rules already govern them —
 'ufw allow 8080/tcp' works on these exactly as you would expect.
 ```
 
-**Note the wording, which is deliberate: "not governed by ufw-docker", never
+**Note the wording, which is deliberate: "not governed by ufw-containers", never
 "unsupported".** These containers work correctly. Swarm, a rootless-ONLY daemon, Docker's
 nftables firewall backend and a mixed iptables backend are *unsupported* — the preflight
 refuses to install on them. (A rootless daemon alongside a rootful one is a third case:
@@ -153,7 +153,7 @@ reverse proxy and default-deny incoming:
 | v6 → `:19089` | `+ allow from fd00:199::2 to any port 19089` | `200` | a plain rule on the **published** port governs it |
 | v6 → `:19089` | that rule deleted | `000` | |
 
-Note the log prefix: `[UFW BLOCK]`, ufw's own, not `[UFW DOCKER BLOCK]`. That is the
+Note the log prefix: `[UFW BLOCK]`, ufw's own, not `[UFW CONTAINER BLOCK]`. That is the
 quickest way to tell which path a dropped packet took.
 
 What follows from it:
@@ -211,7 +211,7 @@ It is now named:
       after6.rules, so our IPv6 stanza is dead text and v6 INTO CONTAINERS IS UNFILTERED
       -> Re-running install will not fix this; ufw has to be doing v6 first:
              sudo sed -i 's/^IPV6=.*/IPV6=yes/' /etc/default/ufw
-             sudo ufw reload && sudo ufw-docker install
+             sudo ufw reload && sudo ufw-containers install
 ```
 
 `install` warns about the same thing at the moment it writes the stanza, and writes it
@@ -230,7 +230,7 @@ exits non-zero:
 ```
 SUBNET DRIFT — Docker networks not covered by the installed stanza:
         10.77.0.0/24
-    traffic to these is filtered by nothing. Re-run: ufw-docker install
+    traffic to these is filtered by nothing. Re-run: ufw-containers install
 ```
 
 Worth running `status` from cron for exactly this reason.
@@ -270,13 +270,13 @@ on a real LAN would have put this at the very top of `FORWARD`:
 ```
 -A DOCKER-USER -s 192.168.1.0/24 -j RETURN                   # exempts the whole LAN
 -A DOCKER-USER -d 192.168.1.0/24 -j ufw-user-input           # judges the whole LAN
--A DOCKER-USER -d 192.168.1.0/24 -j ufw-docker-logging-deny  # and drops what did not match
+-A DOCKER-USER -d 192.168.1.0/24 -j ufw-containers-logging-deny  # and drops what did not match
 ```
 
 An entire real network exempted from forward filtering in one direction and default-denied
 in the other, for containers this tool cannot govern anyway — all of the hazard and none
 of the benefit. **Only `bridge` networks go into the stanza now**, and anything excluded is
-listed by `status` and `ufw-docker containers` rather than silently dropped.
+listed by `status` and `ufw-containers containers` rather than silently dropped.
 
 An allowlist, not a denylist: an unknown third-party driver is exactly the case where
 guessing is wrong.
@@ -286,7 +286,7 @@ guessing is wrong.
 ufw expresses its default policy as the **policy on the built-in chain**, not as a
 terminal rule inside `ufw-user-input` — and our jump enters `ufw-user-input` directly, so
 the default is never consulted on the container path. Unmatched container traffic falls
-through to `ufw-docker-logging-deny` and is dropped.
+through to `ufw-containers-logging-deny` and is dropped.
 
 So on an allow-incoming host, **installing this tool takes every published container port
 from open to closed**, with nothing in `ufw status` explaining why. `install` warns before
@@ -330,7 +330,7 @@ fact decides everything else:
 | does its traffic reach `DOCKER-USER`? | **No.** It arrives on `INPUT`, like any host service. Measured: zero rules in `iptables-save` mention the published port. |
 | is it therefore unprotected? | **No** — and this is where the old guess was wrong. Ordinary ufw governs it. `ufw deny 18099/tcp` blocks it outright; verified both ways in the leg. |
 | does this tool govern it? | **No.** Nothing in the stanza applies. |
-| did this tool *say* so? | **It did not, and that was the real defect.** `ufw-docker containers` printed an EMPTY table on a host with a rootless container publishing a port, and `status` was silent. An operator auditing exposure with this tool got a clean bill of health for an open port. |
+| did this tool *say* so? | **It did not, and that was the real defect.** `ufw-containers containers` printed an EMPTY table on a host with a rootless container publishing a port, and `status` was silent. An operator auditing exposure with this tool got a clean bill of health for an open port. |
 
 `status` and `containers` now both name any rootless daemon they find, and say which
 rules do govern it. Two differences from the bridge containers this tool exists for, and

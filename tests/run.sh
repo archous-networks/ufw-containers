@@ -9,7 +9,7 @@
 # Docker's DOCKER-USER chain. Two consequences, both learned the hard way:
 #
 #  1. NOTHING ELSE MAY TOUCH THE FIREWALL WHILE THEY RUN. During development a
-#     manual `ufw-docker install` was run against a host where a suite was still
+#     manual `ufw-containers install` was run against a host where a suite was still
 #     going; the suite's teardown stripped the stanza underneath it, and the
 #     result looked exactly like a reproducible `disable`/`enable` bug that did
 #     not exist. A second suite was then started alongside the first. The lock
@@ -24,7 +24,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(dirname "$HERE")"
-LOCK=/var/lock/ufw-docker-tests
+LOCK=/var/lock/ufw-containers-tests
 
 [ "$(id -u)" -eq 0 ] || { echo "must run as root" >&2; exit 1; }
 
@@ -32,7 +32,7 @@ LOCK=/var/lock/ufw-docker-tests
 # A deliberate per-HOST opt-in, not a per-command one.
 #
 # The realistic accident is not a user: deployments download the single
-# `ufw-docker` file and never see this directory. It is one of US, running a
+# `ufw-containers` file and never see this directory. It is one of US, running a
 # command we have run a hundred times, in the wrong SSH session.
 #
 # An environment variable would not help with that -- it travels in shell
@@ -44,7 +44,7 @@ LOCK=/var/lock/ufw-docker-tests
 # stack on purpose -- that is why the container-recreate test runs here and
 # skips in CI. Any heuristic smart enough to refuse a customer's box would
 # refuse the most valuable test environment there is.
-MARKER=/etc/ufw-docker-tests-allowed
+MARKER=/etc/ufw-containers-tests-allowed
 if [ ! -e "$MARKER" ]; then
     cat >&2 <<EOF
 
@@ -72,7 +72,7 @@ if [ ! -e "$MARKER" ]; then
     Your state is snapshotted and restored at the end either way.
 
     On a box somebody depends on, that is an outage and a transient hole.
-    Everything is restored afterwards: \`$REPO/ufw-docker rescue\` runs on ANY
+    Everything is restored afterwards: \`$REPO/ufw-containers rescue\` runs on ANY
     exit including Ctrl-C, and /etc/ufw plus ufw's enabled state are snapshotted
     before the run and put back after it, with a diff printed if anything does
     not match. But "it recovers" is not a reason to run it somewhere it should
@@ -94,10 +94,17 @@ EOF
     exit 1
 fi
 
+# The suite installs the new tool, which moves a 1.x host to the new name, and
+# the restore at the end knows only the new one. So: not on such a host.
+if [ -e /etc/systemd/system/ufw-docker-selfheal.service ] || grep -qs '^# BEGIN DOCKER-UFW$' /etc/ufw/after.rules; then
+    echo "this host is still set up by 1.x (ufw-docker). Upgrade it first: sudo ufw-containers install" >&2
+    exit 1
+fi
+
 : "${HOST_IP:?set HOST_IP to the primary address of this host}"
 
 if ! mkdir "$LOCK" 2>/dev/null; then
-    echo "another ufw-docker test run holds $LOCK" >&2
+    echo "another ufw-containers test run holds $LOCK" >&2
     echo "wait for it, or remove the directory if it is stale" >&2
     exit 1
 fi
@@ -108,7 +115,7 @@ fi
 #
 # What the suite legitimately changes and never put back:
 #
-#   - ufw-docker's install state. teardown_file ends in `remove --force`, so a
+#   - ufw-containers's install state. teardown_file ends in `remove --force`, so a
 #     host that HAD the stanza installed was handed back without it. That is
 #     how the development host was found unwired. That includes the SELF-HEAL
 #     SYSTEMD UNIT, which is not in /etc/ufw -- an earlier version of this
@@ -130,10 +137,10 @@ fi
 # restore path untested by the one thing that runs on every push -- and a
 # behaviour that differs between CI and the development host is exactly the
 # shape of bug that cost this project two cancelled runs. Set
-# UFW_DOCKER_NO_RESTORE=1 to skip it.
+# UFW_CONTAINERS_NO_RESTORE=1 to skip it.
 SNAP=""
 
-SELFHEAL_UNIT=/etc/systemd/system/ufw-docker-selfheal.service
+SELFHEAL_UNIT=/etc/systemd/system/ufw-containers-selfheal.service
 
 fingerprint() {
     # Declared state AND live state. Neither alone is enough: user.rules can be
@@ -156,15 +163,15 @@ fingerprint() {
     echo "--- selfheal unit"
     if [ -f "$SELFHEAL_UNIT" ]; then
         sha256sum "$SELFHEAL_UNIT"
-        echo "enabled=$(systemctl is-enabled ufw-docker-selfheal.service 2>/dev/null || true)"
+        echo "enabled=$(systemctl is-enabled ufw-containers-selfheal.service 2>/dev/null || true)"
     else
         echo "absent"
     fi
 }
 
 snapshot_state() {
-    [ -z "${UFW_DOCKER_NO_RESTORE:-}" ] || { echo "state restore DISABLED (UFW_DOCKER_NO_RESTORE)"; return 0; }
-    SNAP=$(mktemp -d /var/tmp/ufw-docker-pre-suite.XXXXXXXX) || { SNAP=""; return 0; }
+    [ -z "${UFW_CONTAINERS_NO_RESTORE:-}" ] || { echo "state restore DISABLED (UFW_CONTAINERS_NO_RESTORE)"; return 0; }
+    SNAP=$(mktemp -d /var/tmp/ufw-containers-pre-suite.XXXXXXXX) || { SNAP=""; return 0; }
     tar -C /etc/ufw -cf "$SNAP/etc-ufw.tar" . 2>/dev/null
     ( cd /etc/ufw && find . -type f | sort ) > "$SNAP/manifest"
     ufw status 2>/dev/null | head -1 > "$SNAP/enabled"
@@ -173,7 +180,7 @@ snapshot_state() {
         # is-enabled PRINTS "disabled" and EXITS non-zero, so the `|| true`
         # matters -- without it this records an empty value on a host where
         # the unit is present but off.
-        systemctl is-enabled ufw-docker-selfheal.service 2>/dev/null > "$SNAP/selfheal.enabled" || true
+        systemctl is-enabled ufw-containers-selfheal.service 2>/dev/null > "$SNAP/selfheal.enabled" || true
     fi
     # DOCKER-USER's live contents, per family. The fingerprint already reads
     # these; snapshotting them separately is what lets the restore PUT THEM
@@ -191,7 +198,7 @@ restore_state() {
     [ -n "$SNAP" ] || return 0
     # Files first. Extracting over the top restores everything that existed;
     # the manifest comparison then deletes what the suite ADDED (its
-    # .ufw-docker-bak-* copies), which "the same as before" also requires.
+    # .ufw-containers-bak-* copies), which "the same as before" also requires.
     tar -C /etc/ufw -xf "$SNAP/etc-ufw.tar" 2>/dev/null
     ( cd /etc/ufw && find . -type f | sort ) > "$SNAP/manifest-now"
     comm -13 "$SNAP/manifest" "$SNAP/manifest-now" | while IFS= read -r f; do
@@ -206,12 +213,12 @@ restore_state() {
         cp -a "$SNAP/selfheal.unit" "$SELFHEAL_UNIT"
         systemctl daemon-reload 2>/dev/null
         if grep -qx enabled "$SNAP/selfheal.enabled" 2>/dev/null; then
-            systemctl enable ufw-docker-selfheal.service >/dev/null 2>&1
+            systemctl enable ufw-containers-selfheal.service >/dev/null 2>&1
         else
-            systemctl disable ufw-docker-selfheal.service >/dev/null 2>&1
+            systemctl disable ufw-containers-selfheal.service >/dev/null 2>&1
         fi
     elif [ -f "$SELFHEAL_UNIT" ]; then
-        systemctl disable ufw-docker-selfheal.service >/dev/null 2>&1
+        systemctl disable ufw-containers-selfheal.service >/dev/null 2>&1
         rm -f "$SELFHEAL_UNIT"
         systemctl daemon-reload 2>/dev/null
     fi
@@ -262,14 +269,14 @@ cleanup() {
     # minutes until the job timeout cancelled it -- which threw away the
     # post-failure diagnostics that would have explained the failure. A rescue
     # that cannot finish in 3 minutes is itself the thing to report.
-    if ! timeout 180 "$REPO/ufw-docker" rescue 2>&1 | sed 's/^/    /'; then
+    if ! timeout 180 "$REPO/ufw-containers" rescue 2>&1 | sed 's/^/    /'; then
         echo "    !!! rescue did not finish in 180s -- firewall state below" >&2
         timeout 20 ufw status verbose 2>&1 | sed 's/^/    /' >&2 || true
         timeout 20 iptables -S ufw-user-input 2>&1 | sed 's/^/    /' >&2 || true
     fi
     echo "    [$(date -u +%H:%M:%S)] rescue finished"
 
-    # AFTER rescue, not before: rescue deliberately strips the DOCKER-UFW
+    # AFTER rescue, not before: rescue deliberately strips the UFW-CONTAINERS
     # stanza as part of returning to a known-good baseline, so restoring first
     # would simply have it removed again.
     if [ -n "$SNAP" ]; then
@@ -302,4 +309,4 @@ trap cleanup EXIT INT TERM
 
 snapshot_state
 
-bats "$@" "$HERE/ufw-docker.bats"
+bats "$@" "$HERE/ufw-containers.bats"
