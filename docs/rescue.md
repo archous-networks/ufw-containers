@@ -50,21 +50,22 @@ is worth stating plainly because an earlier version of this tool broke it.
    Established SSH connections are accepted ahead of the block, so a deny cannot cut the
    session running the rescue. `ufw limit` is replayed as a plain allow until ufw is back.
 
-3. **Falls back to the newest forensic snapshot.** Every previous rescue copied
-   `user.rules` into `/var/backups/ufw-rescue-*`, so if ufw's own file has since been
-   reset the real rules are still recoverable. Recovering beats inventing.
-
-4. **Invents nothing** if neither has a rule permitting the port. That may be deliberate
+3. **Invents nothing** if `user.rules` has no rule permitting the port. That may be deliberate
    on a console- or overlay-only host, so it is a warning, not a failed rescue:
    ```
-   no rule permitting port 22 found in user.rules or any snapshot
+   no rule permitting port 22 found in user.rules
      NOT inventing one. If ufw never allowed 22, opening it now
      would grant access that never existed rather than restore it.
    ```
    `rescue --open` exists for the deliberate "get me in regardless" case, and is
    explicit about what it costs.
 
-5. **Removes exactly what it added** once ufw has its own rules back — tracked, not
+   Older rescue snapshots are not consulted either: a rule that is only in one may have
+   been removed on purpose. (1.0.1 and earlier claimed to fall back to the newest, but
+   always read the one just taken.) If you lost rules by accident, look in
+   `/var/backups/ufw-rescue-*/user.rules` and re-add the ones you want.
+
+4. **Removes exactly what it added** once ufw has its own rules back — tracked, not
    guessed.
 
 ### Why it no longer inserts a blanket ACCEPT

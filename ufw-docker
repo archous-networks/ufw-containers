@@ -2110,28 +2110,17 @@ cmd_rescue() {
     for port in $SSH_PORTS; do
         # Decide on what PERMITS; replay everything that DECIDES. A deny-only
         # rule set is not access, and must not be announced as restoring any.
-        srcfile="$USER4"
-        rules="$(ssh_permits_in "$srcfile" "$port")"
-        src="your user.rules"
+        rules="$(ssh_permits_in "$USER4" "$port")"
 
-        # Fall back to the newest forensic snapshot. Every previous rescue
-        # copied user.rules into one, so if ufw's file has since been reset or
-        # truncated, the operator's real rules are still recoverable from
-        # there -- and recovering them beats inventing something.
-        if [ -z "$rules" ]; then
-            snap="$(ls -1dt /var/backups/ufw-rescue-*/user.rules 2>/dev/null | head -1)"
-            if [ -n "$snap" ]; then
-                rules="$(ssh_permits_in "$snap" "$port")"
-                [ -n "$rules" ] && { src="$snap"; srcfile="$snap"; }
-            fi
-        fi
-
+        # user.rules is the ONLY source. Older rescue snapshots hold a copy too,
+        # but a rule that is in one and not in user.rules may have been removed
+        # on purpose, and bringing it back would grant access, not restore it.
         if [ -n "$rules" ]; then
             # With --open the firewall is coming down: replay the allows only,
             # or a DROP of ours would outlive it at the top of INPUT.
-            [ "$MODE" = open ] || rules="$(ssh_rules_in "$srcfile" "$port")"
+            [ "$MODE" = open ] || rules="$(ssh_rules_in "$USER4" "$port")"
             replay_ssh "$port" "$rules"
-            ok "replayed your own rule(s) for port $port (from $src):"
+            ok "replayed your own rule(s) for port $port (from your user.rules):"
             echo "$rules" | sed 's/^/      /'
         else
             # ── B6: INVENT NOTHING ────────────────────────────────────────
@@ -2147,7 +2136,7 @@ cmd_rescue() {
             # deliberate "get me in regardless" case, and it is explicit about
             # what it costs.
             NOSSH="${NOSSH}${port} "
-            warn "no rule permitting port $port found in user.rules or any snapshot"
+            warn "no rule permitting port $port found in user.rules"
             warn "  NOT inventing one. If ufw never allowed $port, opening it now"
             warn "  would grant access that never existed rather than restore it."
             warn "  If you are locked out and want the firewall down:"
@@ -2316,7 +2305,6 @@ cmd_rescue() {
     *)
         # Not a failed restore: there was nothing to restore. See ssh_access.
         warn "ufw has no rule permitting SSH, and rescue did not invent one"
-        [ -n "$INSERTED" ] && warn "  rule(s) recovered from a snapshot are LEFT IN PLACE so you keep access"
         for port in $NOSSH; do
             say  "  If you expect ufw to allow port $port, add the rule you meant:"
             say  "      ufw allow from <your-ip> to any port $port proto tcp"
@@ -2454,7 +2442,7 @@ ufw-docker rescue [--open]
 
   It NEVER opens a port you had not already opened. It replays YOUR OWN rules
   from user.rules -- including interface- and source-scoped ones that name no
-  port at all -- falling back to the newest snapshot; and if nothing permits
+  port at all; and if nothing there permits
   SSH it invents nothing and tells you so.
 
   --open   EMERGENCY. Disables ufw entirely and sets INPUT, FORWARD and OUTPUT
