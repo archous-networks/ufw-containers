@@ -64,8 +64,8 @@ sudo journalctl -t ufw-docker
 ```
 
 ```
-install starting (version 0.9.0, v4='172.17.0.0/16 172.18.251.0/25 ')
-install complete and verified (version 0.9.0)
+install starting (version 1.0.2, v4='172.17.0.0/16 172.18.251.0/25 ')
+install complete and verified (version 1.0.2)
 remove invoked (--force)
 RESCUE invoked () — the firewall was in a state somebody had to recover from
 rescue finished rc=0 (snapshot /var/backups/ufw-rescue-20261022005726)

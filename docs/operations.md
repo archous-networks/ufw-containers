@@ -100,7 +100,7 @@ ufw-docker status --json
 
 ```json
 {
-  "version": "0.9.0",
+  "version": "1.0.2",
   "healthy": true,
   "installed": true,
   "supported": true,
@@ -127,6 +127,11 @@ ufw-docker status --json | jq -e '.supported and (.checks[]|select(.key=="wired-
 
 `level` is one of `ok`, `warn`, `bad`, `info`. **`bad` is what sets the exit code**;
 `warn` is a thing to know, not a thing to page on.
+
+`ssh-rule` uses both. It is `bad` when `user.rules` permits SSH and the live firewall does
+not: something broke, and `rescue` fixes it. It is `warn` when ufw was never told to
+permit SSH, which is right for a console- or overlay-only host. It looks at the port sshd
+really uses, and at rules like `allow in on wg0` that name no port.
 
 `status --counters` adds `DOCKER-USER` packet counts to the human-readable form —
 the cheapest signal of *wired but filtering nothing*. See [logging.md](logging.md).

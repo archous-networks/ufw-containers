@@ -8,26 +8,9 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-## Suggested order
-
-Not a rule, but these have real dependencies on each other:
-
-1. ~~**X1 + D4 + D5 together.**~~ **Done** — see *Implemented* below.
-2. ~~**A11**~~ and ~~**E10 stage 1**~~ — **Done**, see *Implemented* below.
-3. ~~**B6, B7**~~ — **Done**, see *Implemented* below.
-4. ~~**F1 + F2**~~ — **Done**, see *Implemented* below. The machinery exists; **cutting
-   the actual `v1.0.0` tag is a decision, not a task**, and is left to the maintainer.
-5. ~~**D3 last**~~ — **Done**, see *Implemented* below.
-
-**Everything on this list is done.** The table below is empty; what remains is in
-[FUTURE.md](FUTURE.md), reviewed and deliberately deferred, each with what would bring
-it forward.
-
-Since then, **X2 has also been pulled forward out of FUTURE.md and completed** — the
-real CI matrix. Ten legs, each running the whole suite inside an actual Debian or Ubuntu
-release on both iptables backends. It found three genuine bugs on its first run, all of
-them only visible on an old or a very new environment; see FUTURE.md's X2 entry, which
-is kept rather than deleted because its *limitations* section is still live.
+**One item is open: V1, below.** The rest of this file records what was done and why.
+Entries there describe the code as it was when they were written; where a later release
+changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
 ---
 
@@ -40,6 +23,21 @@ is kept rather than deleted because its *limitations* section is still live.
 ---
 
 ## Implemented since this list was written
+
+- **1.0.2: one answer to "does ufw permit SSH here".** `status`, `install`, self-heal and
+  `rescue` each had their own. Only `rescue` understood custom ports and interface rules,
+  so `status` told a healthy host on port 2222 to run `rescue`, and self-heal really did
+  run it on an interface-only host, stripping the stanza. All four now ask `ssh_access`.
+  No SSH rule at all is a warning, because it can be deliberate.
+- **1.0.2: `rescue` keeps the order of your rules.** It inserted each at position 1, which
+  reversed them, so allow-then-deny became deny first. It also never showed its GUESS
+  warning (the variable was set in a subshell), could not see a port set through
+  `ssh.socket` (it asked systemd for a property that does not exist), and claimed a
+  snapshot fallback that could not work. The fallback is gone, because it would have
+  restored access somebody may have removed on purpose; the rest is fixed.
+- **1.0.2: a customised `before.init` can be accepted.** `install` printed a snippet and
+  then refused the file with the snippet in it. `remove` no longer touches a file that is
+  not ours.
 
 - **The runner images are pinned, and the kernel is now an axis.** Every job said
   `runs-on: ubuntu-latest`, so all fourteen shared one kernel — and that label is
@@ -73,7 +71,7 @@ is kept rather than deleted because its *limitations* section is still live.
   v28.0.0 and master. Reading that source also turned up Docker's **nftables firewall
   backend**, in which `DOCKER-USER` does not exist at all (`if nftables.Enabled() {
   return }`). Now a preflight refusal with its own selftest. See
-  [FUTURE.md](FUTURE.md#h2).
+  [FUTURE.md](FUTURE.md#h2--is-dockers-preservation-of-docker-user-contractual--answered).
 - **A9 closed.** Rootless Docker beside a rootful daemon is stood up per push. The
   prediction that such containers are "neither protected nor mentioned" was half wrong:
   ordinary ufw *does* govern them (their published port is a userspace listener on
@@ -252,8 +250,9 @@ is kept rather than deleted because its *limitations* section is still live.
   It used to insert a blanket `ACCEPT` when `user.rules` had no rule for the SSH port.
   That does not *restore* access on a host whose SSH is deliberately restricted — it
   *grants* access that never existed, unattended, because the self-heal unit runs rescue
-  at boot. Now: replay from `user.rules` → else replay from the newest
-  `/var/backups/ufw-rescue-*` snapshot → else **invent nothing** and point at `--open`.
+  at boot. Now: replay from `user.rules` → else **invent nothing** and point at `--open`.
+  (A snapshot fallback between the two was claimed here. It never worked, and 1.0.2
+  removed it.)
 
   **The live bug:** the matcher looked for `--dport <port>` only, so `ufw allow in on
   wg0` (`-A ufw-user-input -i wg0 -j ACCEPT`, no port) read as "no SSH rule" and that
@@ -273,6 +272,7 @@ is kept rather than deleted because its *limitations* section is still live.
   `--dport` rule, so the matcher looked correct here. Pure-logic self-tests exist
   precisely because the environment keeps voting.
 - **B7 — SSH port detection asks systemd first, and admits when it is guessing.**
+  *(Neither half worked until 1.0.2; see the top of this section.)*
   `systemctl show ssh.socket sshd.socket -p ListenStream` now leads the chain, because
   socket activation has been the Ubuntu default since 22.10 and `sshd -T` reports 22
   there while the socket listens elsewhere — a confident wrong answer that opens the

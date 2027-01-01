@@ -3,7 +3,7 @@
 # Run the FULL suite inside a REAL VIRTUAL MACHINE -- that distro's own
 # kernel, booted from power-on.
 #
-#   tests/vm-leg.sh <debian-10|debian-11|debian-12> <nft|legacy> [distro|ce]
+#   tests/vm-leg.sh <debian-10|debian-11|debian-12|debian-13> <nft|legacy> [distro|ce]
 #   tests/vm-leg.sh debian-10 nft ce
 #
 # ── WHY THIS EXISTS WHEN tests/container-leg.sh ALREADY RUNS THE SUITE ─────

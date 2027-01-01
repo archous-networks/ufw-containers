@@ -188,11 +188,11 @@ BODY="$(mktemp)"
     fi
 
     cat <<'NOTE'
-> **The kernel column is the honest part of this table.** A container shares the
-> host's kernel — `debian:10` above is buster's userspace (iptables 1.8.2, its own
-> Docker and systemd) on the runner's kernel, not on buster's 4.19. The legs are
-> split deliberately across two runner images so more than one kernel is
-> represented, but every kernel here is a modern one.
+> **Read the kernel column in the container table carefully.** A container shares
+> the host's kernel — `debian:10` there is buster's userspace (iptables 1.8.2) on
+> the runner's kernel, not on buster's 4.19. Those legs are split across two runner
+> images so more than one kernel is represented, but both are modern. The
+> virtual-machine legs are the ones that run each Debian release's own kernel.
 > → [testing.md](docs/testing.md#what-a-leg-does-not-cover)
 NOTE
     printf '%s\n' "$END"

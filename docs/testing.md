@@ -8,8 +8,30 @@ sudo HOST_IP=<this host's address> tests/run.sh
 **Use `tests/run.sh`, never `bats` directly.**
 
 > ### ⚠️ These tests mutate the live firewall
-> Disposable VM or CI only. They enable and disable ufw, rewrite `/etc/ufw/*.rules`,
+> Disposable VM or CI only. **Never on the maintenance host**, which is a production box:
+> push and read the CI result. That includes the container, VM and `leg-*.sh` scripts.
+> What is safe anywhere is the pure-logic set below. They enable and disable ufw, rewrite `/etc/ufw/*.rules`,
 > restart the Docker daemon and recreate containers.
+
+## The checks that are safe anywhere
+
+No root, no Docker, no firewall, a few seconds in total. Run them before every push:
+
+```bash
+for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
+```
+
+| | |
+|---|---|
+| `ssh-detect-selftest.sh` | which rules permit a port: interface, source, range, multiport, limit, deny |
+| `ssh-access-selftest.sh` | what is decided from that: sshd's port, `status`'s verdict, whether self-heal runs `rescue`, and the order `rescue` replays rules in |
+| `before-init-selftest.sh` | who owns `before.init`, and that the snippet `install` prints satisfies `install` |
+| `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
+| `invariant-selftest.sh` | the suite's operator-rule check really fires |
+| `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
+
+The first three take a path to another copy of `ufw-docker`, which is how to check that
+they fail on a broken one.
 
 ## Two rules, both learned by breaking a host
 
@@ -139,14 +161,15 @@ taken to mean VMs, DinD services or self-hosted infrastructure. It does not.
 
 | leg | ufw | iptables | docker.io |
 |---|---|---|---|
-| `debian:10` | 0.36 | **1.8.2** | 18.09.1 |
+| `debian:10` | 0.36 | **1.8.2** | docker-ce 26.1.4 (its own 18.09.1 cannot start on a cgroup v2 kernel; the VM leg runs it) |
 | `debian:11` | 0.36 | 1.8.7 | 20.10.5 |
 | `debian:12` | 0.36.2 | **1.8.9** — the fleet's version | 20.10.24 |
+| `debian:13` | 0.36.2 | **1.8.11** | 26.1.5 |
 | `ubuntu:22.04` | 0.36.1 | 1.8.7 | **29.1.3** |
 | `ubuntu:24.04` | 0.36.2 | 1.8.10 | 29.1.3 |
 
-× `{nft, legacy}`. The pairing matters as much as either axis: the daemon is the distro's
-own, so an old iptables is tested beside the old Docker that ships with it — which is the
+× `{nft, legacy}`. The pairing matters as much as either axis: except on Debian 10, the daemon
+is the distro's own, so an old iptables is tested beside the old Docker that ships with it — which is the
 combination that exists in the wild. Ubuntu 22.04 is the useful outlier, pairing iptables
 1.8.7 with a *modern* daemon.
 
@@ -175,12 +198,21 @@ Every job is now pinned, and the two images available are spent deliberately:
 
 > ⚠️ **The distro split confounds backend with kernel, on purpose.** A single red leg
 > cannot by itself say which caused it. Two things resolve that: a kernel-specific fault
-> hits all five legs of one backend, which is a distinctive signature; and the `bats`
+> hits all six legs of one backend, which is a distinctive signature; and the `bats`
 > control pair is the same configuration on both images, so it isolates the kernel with
 > nothing else moving.
 
-Both images are modern kernels. **Debian 10's own 4.19 is not reachable this way at all** —
-that needs a booted VM, which is the one remaining item in [FUTURE.md](../FUTURE.md).
+Both images are modern kernels. **Debian 10's own 4.19 is not reachable this way at all**,
+which is what the VM legs are for.
+
+### The VM legs: each Debian release on its own kernel
+
+`tests/vm-leg.sh <debian-10|11|12|13> <nft|legacy>` boots that release's cloud image under
+KVM and runs the same suite inside it, on 4.19, 5.10, 6.1 and 6.12. They run on every push
+beside the container legs and take roughly 7 to 17 minutes each. The script refuses to
+run without `/dev/kvm` instead of falling back to slow emulation.
+
+They run the suite only, not the three phases below, and there are none for Ubuntu.
 
 ### Upgrading over an existing stanza
 
@@ -285,7 +317,7 @@ allowed to fail a build.
 
 Stated plainly because a matrix that overstates its reach is worse than a small one.
 
-- **The kernel is the runner's**, shared by every leg. `debian:10` means Debian 10
+- **The kernel is the runner's**, shared by every container leg (the VM legs cover this for Debian). `debian:10` means Debian 10
   *userspace* on a 6.x kernel, not the 4.19 a real Debian 10 box runs. A distro whose own
   kernel lacks an nftables feature would not be caught here. This is not a gap in the
   harness — **a container image has no kernel in it**, which is checkable in one line:
@@ -311,8 +343,9 @@ Stated plainly because a matrix that overstates its reach is worse than a small 
 - **A non-initial network namespace is not a host**, and that is not a theoretical
   reservation — see the logging trap below.
 
-So these legs are the **per-push gate**, and the host run is what you do before a release
-and after anything that touches boot or self-heal. They do not retire it.
+So these legs, with the VM legs, are the **per-push gate**. What they leave open is a real
+machine starting: `tests/cold-boot-check.sh` on hardware you can afford to lose, after
+anything that touches boot or self-heal.
 
 ### Three phases the bats suite structurally cannot run
 
@@ -351,7 +384,7 @@ Where it can and cannot run, measured:
 
 | base | rootless |
 |---|---|
-| Debian 11 / 12 | **covered** — `docker.io` ships `/usr/share/docker.io/contrib/dockerd-rootless.sh` |
+| Debian 11 / 12 / 13 | **covered** — `docker.io` ships `/usr/share/docker.io/contrib/dockerd-rootless.sh` |
 | Debian 10 | no — `rootlesskit`/`slirp4netns` are not in the buster archive |
 | Ubuntu 22.04 / 24.04 | **no.** `docker.io` 29.x ships neither the wrapper nor `docker-ce-rootless-extras`, and invoking `rootlesskit` directly gets a daemon that **panics inside its own `Shutdown` path** during `NewDaemon` — a nil-pointer deref that hides whatever actually failed to initialise. Not a cgroup problem; it persists with the driver forced |
 
@@ -511,10 +544,8 @@ this directory. It is one of us running a familiar command in the wrong SSH sess
 an env var travels in shell history and muscle memory, which is exactly the failure. A
 file does not travel.
 
-It is also **not** a heuristic like "does this look like production". The development
-host is a full UISP stack on purpose — that is why the container-recreate test runs there
-and skips in CI. Any heuristic smart enough to refuse a customer's box would refuse the
-most valuable test environment available.
+It is also **not** a heuristic like "does this look like production". A busy stack is a
+useful test environment when it is disposable, and a heuristic cannot tell the two apart.
 
 ## The host is returned to the state it was in
 

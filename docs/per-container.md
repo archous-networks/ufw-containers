@@ -93,6 +93,10 @@ Measured: the port stays closed.
 This is the most likely mistake to make, because **18090 is the number you know** — it is
 in your compose file and your browser URL. `80` is an internal detail of the container.
 
+That is the IPv4 path. On Docker's defaults, IPv6 to the same port is judged by the
+**published** port instead, so a remapped port needs a rule for each: see
+[caveats.md](caveats.md#ipv6-to-a-published-port-goes-through-docker-proxy--judged-by-the-published-port).
+
 It only bites when the two differ. With `443:443` they are identical and nobody notices.
 
 ## Remember the port is the CONTAINER port

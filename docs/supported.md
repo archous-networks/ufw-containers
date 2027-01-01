@@ -37,8 +37,8 @@ would turn every routine upgrade into a refusal.
 **Every one of those rows is re-proven on every push.** A leg runs the whole
 suite inside that actual distribution, with its own systemd and its own Docker daemon —
 see [testing.md](testing.md#the-distro-matrix--real-distributions-in-containers). The
-range covered is iptables **1.8.2 → 1.8.10**, ufw **0.36 → 0.36.2**, Docker **20.10 →
-29.1**, on both backends.
+range covered is iptables **1.8.2 → 1.8.11**, ufw **0.36 → 0.36.2**, Docker **20.10 →
+29.1**, on both backends. The VM legs add Docker 18.09 on Debian 10.
 
 ## What the legs cannot prove
 
@@ -47,13 +47,13 @@ a small one.
 
 | not covered | why |
 |---|---|
-| **each distro's own kernel** | a leg is that distro's *userspace* on the runner's kernel — a container image carries no kernel at all (`docker run --rm debian:10 uname -r` prints the host's, and `/boot` is empty). `deb10-*` is Debian 10 tooling on a 6.x kernel, not the 4.19 a real Debian 10 box runs. **Now closed by the VM legs.** `tests/vm-leg.sh` boots each release's own kernel under KVM on a free runner and runs the whole suite inside it, so `debian-10` is tested on **4.19**, `debian-11` on **5.10** and `debian-12` on **6.1** — alongside, not instead of, the container legs on the runner's pinned 6.8 and 6.17. The VM legs also reach a pairing containers cannot build at all: Debian 10's own `docker.io` 18.09.1, which predates cgroup v2 and cannot start on a modern kernel |
+| **Ubuntu's own kernel** | a container leg is that distro's *userspace* on the runner's kernel, because an image carries no kernel. For Debian the VM legs close this: `tests/vm-leg.sh` boots each release's own kernel under KVM (**4.19**, **5.10**, **6.1**, **6.12**) and runs the whole suite inside. That also reaches a pairing containers cannot build: Debian 10's own `docker.io` 18.09.1, which cannot start on a modern kernel. There are no Ubuntu VM legs |
 | **a real machine starting** | the *boot ordering race* is covered per push — a leg runs systemd as pid 1, so restarting it re-runs every unit (`tests/leg-coldboot.sh`). What is not covered is an initramfs, module loading and a real NIC coming up. `tests/cold-boot-check.sh` on hardware, still manual |
 | **capacity under load** | *correctness* under concurrency is covered per push — 200 simultaneous connections against a DENY all refused, against an ALLOW all served, rule set unchanged (`tests/leg-load.sh`). What that does not say is what it costs on a box running dozens of containers |
 
 > Two of these three used to be flat "not covered". They were assumptions about what a
 > container can do, not measurements — and they cost a year of "still manual" on a check
-> that takes a minute per leg. The kernel one is real.
+> that takes a minute per leg. The third, the kernel, needed real VMs, and has them for Debian.
 
 ## Hosts this has actually run on
 
@@ -109,6 +109,7 @@ properties of the *mechanism* rather than of the OS:
 | mixed iptables backends | the kernel evaluates both, and a `DROP` in either wins — so our rules can be perfectly correct and still be overridden |
 | Docker Swarm | publishes through its own ingress mesh, a path this tool does not govern |
 | rootless Docker | publishes via a userspace proxy, so traffic never traverses `DOCKER-USER` |
+| Docker's nftables firewall backend | there is no `DOCKER-USER` chain in that mode, so nothing this tool writes would exist |
 | ufw's files not where ufw says | we would write a stanza nothing reads, and report success |
 | `FORWARD` not jumping to `DOCKER-USER` | the stanza would sit in a chain no packet reaches. Everything would look wired and nothing would filter — `"iptables": false` in daemon.json produces exactly this |
 

@@ -12,15 +12,18 @@ Everything below came from doing it wrong on a real host.
 
 1. **Confirm the break-glass path exists and works.**
    ```bash
-   command -v ufw-docker && sudo ufw-docker rescue --help 2>/dev/null | head -1
+   ls -l /usr/local/sbin/ufw-docker && /usr/local/sbin/ufw-docker rescue --help | head -1
    ```
    If there is no rescue path, create one *first*.
 2. **Know how the current SSH rule is expressed**, so you can tell "restored" from
    "replaced with something more permissive":
    ```bash
-   sudo iptables -S ufw-user-input | grep -- '--dport 22'
-   grep -- 'dport 22' /etc/ufw/user.rules
+   sudo sshd -T | grep '^port '                  # the real port; not always 22
+   sudo iptables -S ufw-user-input
+   sudo grep -- '^-A ufw-user-input' /etc/ufw/user.rules
    ```
+   Read the whole chain, in order. The rule may name no port (`-i wg0 -j ACCEPT`), and an
+   allow followed by a deny means something only in that order.
 3. **Your existing session survives on conntrack.** It is not evidence that new
    connections work. Test a *new* connection, or you will discover the lockout later.
 
@@ -44,15 +47,22 @@ Everything below came from doing it wrong on a real host.
 
 ## Do not test on a host you care about when you do not have to
 
-`tests/container-leg.sh <base-image> <nft|legacy>` runs the whole suite inside a
-privileged container with its own systemd, its own Docker daemon and **its own network
-namespace** — so nothing it does reaches the host's firewall. No marker file, no risk.
-Reach for that before `tests/run.sh` on a live box.
+**On the ufw-docker maintenance host, run none of the suite, not even the legs below.**
+It is a production box. Push and read CI instead; `tests/lint-*.sh` and
+`tests/*-selftest.sh` are the only checks to run there. Upgrading the installed tool is a
+live change too: `install --dry-run`, back up the binary, install it, run `install`, and
+diff `iptables-save` and `ip6tables-save` before and after.
 
-Two things there are still host-wide, because they are not namespaced:
+On a disposable machine, `tests/container-leg.sh <base-image> <nft|legacy>` runs the whole suite inside a
+privileged container with its own systemd, its own Docker daemon and **its own network
+namespace** — so nothing it does reaches the host's firewall, and it needs no marker
+file. Prefer it to `tests/run.sh`.
+
+Three things there are still host-wide, because they are not namespaced:
 
 - `net.netfilter.nf_log_all_netns`, which the leg script sets to 1 and restores. Without
   it, netfilter `LOG` from a non-initial namespace is silently discarded.
+- kernel modules (`ip_tables` and friends), which it loads and does not unload.
 - the kernel ring buffer, which a leg reads. Two legs on one machine can pass on each
   other's log lines, which is why the script takes `/var/lock/ufw-docker-leg`.
 
@@ -62,8 +72,8 @@ After the suite, the same script runs three phases bats cannot: concurrency
 re-runs every unit and re-evaluates ordering). They are skipped loudly if the suite
 failed. `LEG_PHASES=coldboot` narrows them.
 
-What a container cannot give you is the distro's **own kernel**, or a real machine
-starting — no initramfs, no module load, no NIC. For those, a real host and
+What a container cannot give you is the distro's **own kernel** (`tests/vm-leg.sh` does,
+for Debian) or a real machine starting with a real NIC. For that, a real host and
 `tests/cold-boot-check.sh`.
 
 > If you write a "did we reboot?" check, **do not use `boot_id`**. It belongs to the
@@ -92,7 +102,8 @@ Rules existing is not the same as traffic being filtered.
 
 From a console:
 ```bash
-sudo ufw-docker rescue          # restores SSH first, then rebuilds
+sudo ufw-docker rescue          # replays YOUR SSH rules first, then rebuilds ufw
 sudo ufw-docker rescue --open   # last resort: firewall off
 ```
+`rescue` invents no access: if ufw never had an SSH rule, only `--open` gets you in.
 Then re-wire deliberately; a recovered host is usually left unfiltered on purpose.

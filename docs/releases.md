@@ -21,7 +21,7 @@ curl -fsSL https://github.com/archous-networks/ufw-docker/releases/latest/downlo
   | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
 
 # a pinned version — these bytes, permanently
-curl -fsSL https://github.com/archous-networks/ufw-docker/releases/download/v1.0.0/ufw-docker \
+curl -fsSL https://github.com/archous-networks/ufw-docker/releases/download/v1.0.2/ufw-docker \
   | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-docker
 ```
 
@@ -51,13 +51,13 @@ it answers a question nobody asked while looking like it answered the real one.
 ## What a release guarantees
 
 The artifact is attached by `.github/workflows/release.yml`, and the publish job
-`needs:` the full test matrix — which since 2026-10-23 means the lint job, **five**
-native `bats` legs and **ten distro legs**, each running the whole suite inside a real
-Debian or Ubuntu release on both iptables backends. The five native legs span both IPv6
+`needs:` the full test matrix: the lint job, **five** native `bats` legs, **twelve distro
+legs** (the whole suite inside a real Debian or Ubuntu release, on both iptables
+backends) and **eight VM legs** (the same on each Debian release's own kernel). The five native legs span both IPv6
 configurations, both iptables backends and both pinned runner images, with a
 same-configuration pair across the two images so the kernel is an isolated axis.
 **The artifact cannot exist unless every leg was green** — shellcheck, the ten
-pure-logic gates, and all five bats legs including iptables-legacy.
+pure-logic gates, and every native, distro and VM leg including iptables-legacy.
 
 The coverage job runs in that matrix too but is `continue-on-error`, deliberately: it is
 advisory, and a release should not be blocked by a number no threshold is set against.
@@ -76,11 +76,11 @@ Shipping `v1.0.0` containing `0.9.0` makes that report lie in both directions.
 
 ```bash
 # 1. VERSION in ufw-docker is the version you are about to tag
-tests/lint-version.sh v1.0.0
+tests/lint-version.sh vX.Y.Z
 
 # 2. tag it
-git tag -a v1.0.0 -m 'v1.0.0'
-git push origin v1.0.0
+git tag -a vX.Y.Z -m 'vX.Y.Z'
+git push origin vX.Y.Z
 ```
 
 The workflow runs the full matrix, then publishes `ufw-docker` and `SHA256SUMS`. If any
@@ -88,7 +88,9 @@ leg fails, the tag exists but **no artifact does** — which is the correct outc
 visible rather than silent.
 
 `workflow_dispatch` can re-run the publish for an existing tag, for the case where the
-release step itself failed after a green matrix.
+release step itself failed after a green matrix. **Start it from the tag, not from
+`main`** (`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`): the gates test the
+ref the run starts from, and the publish job refuses if that is not the tag.
 
 ## Upgrading an installed host
 

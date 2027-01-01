@@ -61,9 +61,10 @@ Two kinds of check. The **platform matrix** (distro + major version + iptables b
 must match a row that real evidence put there — a green CI leg, or a full suite run on a
 host of that class. Every row is backed by a leg that runs the whole suite inside that
 actual distribution on every push (`tests/container-leg.sh`), so "proven" means proven
-this commit, not proven once by hand. And four **mechanism** checks that fail regardless of platform:
-rules present in *both* iptables backends, Docker Swarm, rootless Docker, and ufw's
-files not being where ufw says they are.
+this commit, not proven once by hand. And six **mechanism** checks that fail regardless of platform:
+rules present in *both* iptables backends, Docker Swarm, a rootless-only daemon, Docker's
+nftables firewall backend, a `DOCKER-USER` that `FORWARD` does not reach, and ufw's files
+not being where ufw says they are.
 
 `--unsupported --force` overrides it, and the fact is baked into the stanza so every
 later `status` says so.
@@ -88,7 +89,7 @@ forwarded traffic judged by forward rules. It needs its own CLI as a result, bec
 
 This tool jumps to **both**, input second, so that the command an operator already knows
 (`ufw allow 443`) does what they expect. That is the entire reason this exists; everything
-else follows from it. The cost is [a shared namespace](caveats.md#host-and-container-rules-share-one-namespace).
+else follows from it. The cost is [a shared namespace](caveats.md#a-port-only-rule-applies-to-the-host-and-to-containers).
 
 ## Boot ordering
 
