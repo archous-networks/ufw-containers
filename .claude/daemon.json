@@ -1,5 +1,39 @@
 {
-    "remoteControlAtStartup": true,
-    "sessionName": "ufw-docker",
-    "remoteLabel": "ufw-docker"
+  "git": {
+    "pull": "manual",
+    "pullInterval": "15m"
+  },
+  "reaper": {
+    "enabled": true,
+    "grace": "5s",
+    "maxAge": "1h",
+    "protect": [],
+    "stalled": {
+      "enabled": false,
+      "checks": 3,
+      "minAge": "10m",
+      "uninterruptible": true,
+      "cpuIdle": false
+    },
+    "docker": {
+      "enabled": false,
+      "maxAge": "1h",
+      "protect": []
+    }
+  },
+  "remoteControlAtStartup": true,
+  "remoteLabel": "ufw-docker",
+  "sessionName": "ufw-docker",
+  "updater": {
+    "enabled": true,
+    "interval": "6h",
+    "binary": true,
+    "plugins": [
+      "*"
+    ],
+    "restart": {
+      "mode": "idle",
+      "idle": "5m"
+    }
+  }
 }

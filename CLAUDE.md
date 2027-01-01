@@ -55,6 +55,19 @@ rule chains into Docker's `DOCKER-USER` hook.
    `ssh-detect-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
+## Tests run in GitHub Actions only
+
+**The suite runs in CI, never on the maintenance host.** That host is a production box whose
+live firewall (VPN-only dev ports, public reverse proxy) is governed by this tool, so
+`tests/run.sh`, `tests/container-leg.sh`, `tests/vm-leg.sh` and the `leg-*.sh` phases are not run
+there, not even the namespaced legs (they still touch host-wide `nf_log_all_netns` and the kernel
+ring buffer). Push and read the CI result instead. Safe locally: the pure checks that touch no
+firewall: `tests/lint-*.sh` and the `*-selftest.sh` scripts.
+
+Upgrading the installed tool on the maintenance host is a live-firewall change, not a test:
+`install --dry-run`, back up `/usr/local/sbin/ufw-docker`, install the binary, `install`, then
+diff `iptables-save`/`ip6tables-save` before and after, and probe from a network namespace.
+
 ## Working on a live host
 
 This mutates a real firewall on a machine you are probably SSH'd into.

@@ -1,0 +1,7 @@
+# ⚠️ RELAY LEDGER — MAY CONTAIN LIVE SECRETS (tokens, passwords, keys).
+# Messages between Claude sessions are stored here verbatim, credentials included.
+# Never commit anything in this folder except this file:
+#   - no `git add -f` on a ledger file
+#   - no `!` exceptions below that could match a message
+# If a ledger file was ever committed, treat every secret in it as leaked and rotate it.
+*
