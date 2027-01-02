@@ -36,7 +36,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: syntax
         run: |
-          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
+          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: the operator-rule invariant actually fires
@@ -94,6 +94,9 @@ jobs:
         # rather than by editing a live host's ufw config per case.
         run: tests/ufw-ipv6-selftest.sh
 
+      - name: published ports served over IPv6 by docker-proxy are reported
+        run: tests/v6-proxy-selftest.sh
+
       - name: nothing identifying is committed
         # This repository is going PUBLIC, and a one-time scan before the flip
         # is not enough -- what puts a real address in a file is pasting real
@@ -120,7 +123,7 @@ jobs:
         # the build -- and the file is clean at this level, so there is nothing
         # to grandfather in. Lower the severity rather than restoring `|| true`
         # if that ever stops being true.
-        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/render-matrix.sh tests/vm-leg.sh
+        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh
 
       - name: Record this job's result for the README table
         if: always()
@@ -131,8 +134,8 @@ jobs:
           st=pass; [ "${{ job.status }}" = success ] || st=fail
           mkdir -p "$RUNNER_TEMP/result"
           printf 'lint\t%s\t-\t%s\t%s\t%s\t%s\n' \
-            'shellcheck, syntax and 11 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
-            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, nothing identifying, platform matrix' \
+            'shellcheck, syntax and 12 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
+            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, docker-proxy IPv6 ports, nothing identifying, platform matrix' \
             > "$RUNNER_TEMP/result/lint.tsv"
 
       - uses: actions/upload-artifact@v4
@@ -349,6 +352,7 @@ jobs:
         # NOT set: this step must not be able to turn a red leg green.
         run: |
           st=pass; [ "${{ job.status }}" = success ] || st=fail
+          tests/annotate-failures.sh "$RUNNER_TEMP/suite.log"
           notes="$(tests/leg-summary.sh "$RUNNER_TEMP/suite.log" 2>/dev/null || echo 'no log')"
           mkdir -p "$RUNNER_TEMP/result"
           printf 'native\t%s\t%s\t%s\t%s\t%s\t%s\n' \
@@ -478,6 +482,7 @@ jobs:
         # tick. leg-summary.sh reports the per-phase counts so they are not.
         run: |
           st=pass; [ "${{ job.status }}" = success ] || st=fail
+          tests/annotate-failures.sh "$RUNNER_TEMP/leg.log"
           notes="$(tests/leg-summary.sh "$RUNNER_TEMP/leg.log" 2>/dev/null || echo 'no log')"
           mkdir -p "$RUNNER_TEMP/result"
           # An artifact name may not contain a colon, and EVERY base has one
@@ -553,6 +558,7 @@ jobs:
         # job that was about to fail.
         run: |
           st=pass; [ "${{ job.status }}" = success ] || st=fail
+          tests/annotate-failures.sh "$RUNNER_TEMP/leg.log"
           notes="$(tests/leg-summary.sh "$RUNNER_TEMP/leg.log" 2>/dev/null || echo 'no log')"
           # The GUEST's kernel, read from the facts file the leg writes -- not
           # $(uname -r), which would print the runner's and quietly turn this

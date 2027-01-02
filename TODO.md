@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**Open, in this order: V1, then P1.** The rest of this file records what was done and why.
+**Open: P1.** The rest of this file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -18,27 +18,48 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 
 | # | | | |
 |---|---|---|---|
-| **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
 | **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
 
 ### P1 · Podman
 
-Nothing here has been tried against Podman. What has to be measured first:
+Measured 2027-01-02 in CI (branch `explore/podman`) on Debian 12 and 13 and Ubuntu 22.04
+and 24.04, which covers Podman's three firewall methods: CNI, netavark with iptables, and
+netavark with native nftables (Debian 13).
 
-- **Rootful:** there is no `DOCKER-USER`, so this needs another hook. Which chains its
-  network backend creates, whether they are iptables or native nftables, and what survives
-  `ufw reload` and a boot.
-- **Rootless:** expected to behave like rootless Docker, a userspace listener on `INPUT`
-  that plain ufw already governs. If so the job is to name it in `status`, not wire it.
-- **Both engines on one host.**
+| | result |
+|---|---|
+| rootful published port, ufw default deny | **closed already**, on all four, nftables included. Open with ufw disabled, so the probe was good |
+| what opens it | `ufw route allow … port <container port>`. Plain `ufw allow`, by either port, does nothing |
+| rootless published port | a host listener: plain `ufw allow <published port>`, as with rootless Docker |
+| Podman container → Docker container | **reached with no rule** while Podman's chain sits above `DOCKER-USER`, which is where the first Podman container puts it. Blocked once Docker restarts and moves `DOCKER-USER` back to the top |
+| Docker container → Podman container | **always reached with no rule**: our stanza exempts Docker's own subnets as a source, and Docker then accepts them |
+| a rule already at the top of `FORWARD` | stays there when more containers start and after `podman network reload` |
 
-If rootful Podman is native nftables, it may share a second implementation with Docker's
-nftables backend; see [FUTURE.md](FUTURE.md), H2.
+Both cross-engine rows were measured on Ubuntu with Docker 28.0.4 and this tool installed.
+
+**Decided:** both engines on one host is a supported setup. Neither may reach the other's
+containers without a ufw rule, and `ufw route` rules are the way to allow it. One command,
+one `before.init` hook and one repair unit; a separate marked stanza and separate chains
+per engine.
+
+**Still to measure:** whether declaring Podman's chain and its jump ahead of time, below
+ours, keeps the order across a boot; Docker beside nftables Podman; IPv6; custom networks
+and pods; container access to the internet (tried, but the control failed too, so the
+result says nothing).
+
+**Still to decide:** whether plain `ufw allow` should open Podman ports as it does
+Docker's. It would match, but on a host that already runs Podman, installing would *open*
+ports that an existing plain rule names and that are closed today.
 
 ---
 
 ## Implemented since this list was written
 
+- **2.0.1 (V1): `status` lists published ports that answer over IPv6.** On Docker's
+  defaults they are `docker-proxy` listeners on the host, judged by the *published* port
+  under ufw's default policy, and `status` said only "nothing to wire". It now names them
+  and warns when the default policy leaves them open. Not done: a live test with
+  `userland-proxy: false`, which removes the listeners; the selftest covers "none found".
 - **2.0.0: renamed from `ufw-docker` to `ufw-containers`.** `chaifeng/ufw-docker` is older,
   far better known and works differently, yet shared our command name and two subcommands.
   Following the wrong guide on a live firewall was the risk. Not `docker-ufw`: the same

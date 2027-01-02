@@ -28,6 +28,7 @@ for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
 | `rename-selftest.sh` | a 1.x host is recognised and moved, and the other `ufw-docker` project's files are not |
 | `before-init-selftest.sh` | who owns `before.init`, and that the snippet `install` prints satisfies `install` |
 | `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
+| `v6-proxy-selftest.sh` | published ports that `docker-proxy` serves over IPv6 are found, and reported as closed or open correctly |
 | `invariant-selftest.sh` | the suite's operator-rule check really fires |
 | `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
 
@@ -496,10 +497,10 @@ the tool.
 
 | leg | what it covers |
 |---|---|
-| `docker_ipv6: false` | the common production case. Docker installs its own `raw`/PREROUTING DROP ahead of FORWARD, so our v6 stanza is written but never consulted. `status` must report "no v6 networks; nothing to wire" and must **not** call that a fault |
+| `docker_ipv6: false` | the common production case. Docker installs its own `raw`/PREROUTING DROP ahead of FORWARD, so our v6 stanza is written but never consulted. `status` must report "no v6 networks; nothing to wire", must **not** call that a fault, and must list the published ports `docker-proxy` serves over IPv6. Those are probed too: judged by the published port, under ufw's default policy |
 | `docker_ipv6: true` | the v6 stanza actually decides. allow / deny / source-restricted / per-container-destination, all probed over IPv6 |
 
-The two IPv6 tests each skip on the wrong leg, so the suite is honest about which one it
+The IPv6 tests each skip on the wrong leg, so the suite is honest about which one it
 is running rather than silently covering less than it appears to.
 
 To run the `true` leg locally:

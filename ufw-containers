@@ -41,7 +41,7 @@
 
 set -uo pipefail
 
-VERSION="2.0.0"
+VERSION="2.0.1"
 
 MARK_BEGIN="# BEGIN UFW-CONTAINERS"
 MARK_END="# END UFW-CONTAINERS"
@@ -930,6 +930,60 @@ ufw_logging_on() {
 ufw_ipv6_enabled() {
     [ -r "$UFW_DEFAULTS" ] || return 0
     ! grep -qiE '^[[:space:]]*IPV6[[:space:]]*=[[:space:]]*"?no"?[[:space:]]*$' "$UFW_DEFAULTS"
+}
+
+proxy_args() { tr '\0' ' ' < "/proc/$1/cmdline" 2>/dev/null; }   # $1 = pid
+
+# Published ports that docker-proxy serves over IPv6, as `8080/tcp|80`
+# (published|container port).
+#
+# With no v6 network to DNAT to, which is Docker's default, a port published on
+# [::] is a listener on the HOST: its v6 traffic arrives on INPUT and never
+# reaches DOCKER-USER. Read from `ss`, not `ps`, because ss sees only this
+# network namespace; ps also shows the proxies of a Docker running inside a
+# container. A proxy whose container has a v6 address is left out: Docker DNATs
+# that port and our v6 stanza judges it.
+v6_proxied_ports() {
+    local proto addr pid args cip cport
+    ss -Hltunp 2>/dev/null \
+        | sed -n 's/^\([a-z]*\) .*(("docker-proxy",pid=\([0-9]*\),.*/\1 \2 &/p' \
+        | awk '{ print $1, $2, $7 }' \
+        | while read -r proto pid addr; do
+            case "$addr" in "[::1]":*) continue ;; "["*|"*":*) ;; *) continue ;; esac
+            args=" $(proxy_args "$pid") "
+            cip="${args#* -container-ip }";     cip="${cip%% *}"
+            cport="${args#* -container-port }"; cport="${cport%% *}"
+            case "$cip" in *:*) continue ;; esac
+            printf '%s/%s|%s\n' "${addr##*:}" "$proto" "$cport"
+        done | sort -t/ -k1,1n -k2 | uniq
+}
+
+# `status` used to say only "no v6 networks; nothing to wire", which is true of
+# the stanza and reads as an all-clear about ports that answer over IPv6.
+report_v6_proxied() {
+    local ports list level=info head tail
+    ports="$(v6_proxied_ports)"
+    [ -n "$ports" ] || return 0
+    list="$(printf '%s\n' "$ports" | awk -F'|' '{ printf "    %s   (container port %s)\n", $1, $2 }')"
+    tail="
+    These are listeners on the host (docker-proxy), so the stanza never sees
+    their IPv6 traffic. Plain 'ufw allow|deny <port>' governs it, by the
+    PUBLISHED port. A rule for a different container port covers IPv4 only."
+    if ! ufw_ipv6_enabled; then
+        head="published ports also listen on IPv6, but ufw has IPV6=no and drops all IPv6:"
+        tail=""
+    else
+        case "$(ufw_default_incoming)" in
+            deny|reject) head="published ports also listen on IPv6 — closed unless a ufw rule allows the PUBLISHED port:" ;;
+            allow) level=warn
+                head="published ports are OPEN over IPv6 unless a ufw rule denies the PUBLISHED port:"
+                tail="$tail
+    ufw's default incoming policy is ALLOW, and here it applies." ;;
+            *) level=warn
+                head="published ports also listen on IPv6, and ufw's default policy could not be read:" ;;
+        esac
+    fi
+    st proxied-v6 "$level" "$head" "$list$tail"
 }
 
 stanza() {   # $1 = 4|6
@@ -2123,6 +2177,7 @@ against uptime."
     else
         st wired-v6 info "IPv6: Docker has no v6 networks; nothing to wire"
     fi
+    report_v6_proxied
 
     if [ "$as_json" -eq 1 ]; then
         render_json "$rc"
