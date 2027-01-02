@@ -70,10 +70,10 @@ fi
 
 say "setup ($MODE): $(. /etc/os-release; echo "$PRETTY_NAME"), $(podman --version), $(iptables --version)"
 ufw --force reset >/dev/null; ufw allow 22/tcp >/dev/null; ufw --force enable >/dev/null
-podman load -q -i /home/img.tar >/dev/null || fail "podman load"; podman tag "$(podman images -q | head -1)" docker.io/library/$IMG 2>/dev/null
+podman load -q -i /opt/img.tar >/dev/null || fail "podman load"; podman tag "$(podman images -q | head -1)" docker.io/library/$IMG 2>/dev/null
 if [ "$MODE" = both ]; then
     docker_up || exit 1
-    docker load -q -i /home/img.tar >/dev/null
+    docker load -q -i /opt/img.tar >/dev/null
     docker run -d --restart=always --name d1 -p 18090:80 $IMG "${WEB[@]}" >/dev/null || fail "docker container"
 fi
 pod_up
@@ -158,7 +158,13 @@ ufw allow 80/tcp >/dev/null; is "open with a rule, v4 and v6" "200 200" "$(out 1
 ufw delete allow 80/tcp >/dev/null
 
 say "a pod"
-if podman pod create --name p1 -p 18085:80 >/tmp/o 2>&1 && podman run -d --pod p1 --name cp $IMG "${WEB[@]}" >/tmp/o 2>&1; then
+pod() {   # extra arguments for `pod create`
+    podman pod rm -f p1 >/dev/null 2>&1
+    podman pod create "$@" --name p1 -p 18085:80 >/tmp/o 2>&1 && podman run -d --pod p1 --name cp $IMG "${WEB[@]}" >/tmp/o 2>&1
+}
+# In a nested container systemd often refuses the pod its own cgroup, which has
+# nothing to do with its network. Podman 4 can do without one.
+if pod || pod --share-parent=false; then
     sleep 2; is "closed" 000 "$(out 18085)"; ufw allow 80/tcp >/dev/null; is "open with a rule" 200 "$(out 18085)"
     $T containers | grep 18085 >/dev/null && pass "its port is listed" || fail "its port is not listed"
     ufw delete allow 80/tcp >/dev/null
@@ -176,10 +182,10 @@ else
 fi
 
 say "rootless"
-useradd -m -u 4321 rl 2>/dev/null; grep '^rl:' /etc/subuid >/dev/null || { echo rl:500000:65536 >> /etc/subuid; echo rl:500000:65536 >> /etc/subgid; }
-mkdir -p /run/user/4321; chown rl /run/user/4321; chmod 644 /home/img.tar
-rlp() { (cd /home/rl && sudo -u rl env -i PATH="$PATH" HOME=/home/rl XDG_RUNTIME_DIR=/run/user/4321 podman --runtime crun --cgroup-manager=cgroupfs "$@"); }
-rlp load -q -i /home/img.tar >/tmp/o 2>&1; rlp run -d --cgroups=disabled --name r1 -p 18081:80 $IMG "${WEB[@]}" >/tmp/o 2>&1; sleep 4
+useradd -m -u 4321 user 2>/dev/null; grep '^user:' /etc/subuid >/dev/null || { echo user:500000:65536 >> /etc/subuid; echo user:500000:65536 >> /etc/subgid; }
+mkdir -p /run/user/4321; chown user /run/user/4321; chmod 644 /opt/img.tar
+rlp() { (cd /home/user && sudo -u user env -i PATH="$PATH" HOME=/home/user XDG_RUNTIME_DIR=/run/user/4321 podman --runtime crun --cgroup-manager=cgroupfs "$@"); }
+rlp load -q -i /opt/img.tar >/tmp/o 2>&1; rlp run -d --cgroups=disabled --name r1 -p 18081:80 $IMG "${WEB[@]}" >/tmp/o 2>&1; sleep 4
 if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:18081/)" = 200 ]; then
     is "closed" 000 "$(out 18081)"; ufw allow 18081/tcp >/dev/null; is "open by the PUBLISHED port" 200 "$(out 18081)"; ufw delete allow 18081/tcp >/dev/null
     is "status lists it" info "$(key podman-rootless)"

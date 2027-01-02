@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 #
-# ufw-containers — make plain `ufw allow/deny` actually govern Docker-published ports.
+# ufw-containers — make plain `ufw allow/deny` actually govern Docker-published ports,
+# and Podman's.
 #
 #   ufw-containers install         wire ufw into Docker's DOCKER-USER chain
 #                              (also enables a boot-time repair service;
 #                               --no-selfheal to skip it)
+#   ufw-containers install --podman-plain-rules
+#                              ...and let plain ufw rules open Podman ports;
+#                              without it, install lists what would open
 #   ufw-containers remove          preview the undo; --force to actually do it
 #   ufw-containers remove --force --include-backups
 #                              ...and delete old backups/rescue snapshots too
@@ -1133,8 +1137,12 @@ podman_would_open() {
 # host, so ufw's INPUT rules govern them and nothing here does.
 podman_rootless_ports() {
     ss -Hltunp 2>/dev/null \
-        | sed -nE 's/^(tcp|udp) .* ([^ ]+):([0-9]+) +[^ ]+ +users:\(\("(rootlessport|slirp4netns|pasta|passt)[^"]*",pid=([0-9]+).*/\3\/\1 \5 \2/p' \
-        | while read -r port pid addr; do
+        | sed -nE 's/^(tcp|udp) .* ([^ ]+):([0-9]+) +[^ ]+ +users:\(\("(rootlessport|slirp4netns|pasta|passt|exe)[^"]*",pid=([0-9]+).*/\3\/\1 \5 \2 \4/p' \
+        | while read -r port pid addr prog; do
+            # Podman 3's rootlessport runs as /proc/self/exe and is called just that.
+            if [ "$prog" = exe ]; then
+                case "$(proxy_args "$pid")" in *rootlessport*) ;; *) continue ;; esac
+            fi
             case "$addr" in 127.*|'[::1]') continue ;; esac
             printf '%s|%s\n' "$port" "$(ps -o user:32= -p "$pid" 2>/dev/null | tr -d ' ')"
         done | sort -u
@@ -3004,7 +3012,7 @@ subcmd_help() {
 ufw-containers install [--dry-run] [--no-selfheal] [--unsupported --force]
 
   Wire ufw into Docker's DOCKER-USER chain so plain `ufw allow` and `ufw deny`
-  govern Docker-published ports. Idempotent: re-running strips our own stanza
+  govern Docker-published ports, and wire rootful Podman if it is here. Idempotent: re-running strips our own stanza
   and rewrites it, which is how you pick up new Docker subnets or a new
   version of this tool.
 
