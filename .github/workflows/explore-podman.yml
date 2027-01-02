@@ -1,37 +1,24 @@
 name: explore-podman
-# Measurement for TODO.md P1. Lives only on explore/podman; never merged.
+# Trial runs of the Podman legs. Lives only on explore/podman; never merged.
 on:
   push:
     branches: [ explore/podman ]
 permissions:
   contents: write
 jobs:
-  native:
-    strategy: { fail-fast: false, matrix: { os: [ ubuntu-22.04, ubuntu-24.04 ] } }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ufw podman nftables
-      - run: sudo env CI=1 tools/explore/podman-measure.sh > ${{ matrix.os }}.md 2>&1 || true
-      - uses: actions/upload-artifact@v4
-        with: { name: "${{ matrix.os }}", path: "${{ matrix.os }}.md" }
-  debian:
-    strategy: { fail-fast: false, matrix: { rel: [ '12', '13' ] } }
+  leg:
+    strategy: { fail-fast: false, matrix: { base: [ 'debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04' ], backend: [ nft, legacy ] } }
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          docker run --rm --privileged -e CI=1 -v "$PWD:/w:ro" -v /var/lib/containers -v /var/lib/docker -v /var/lib/containerd -v /home debian:${{ matrix.rel }} bash -c '
-            apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq podman ufw iptables nftables curl iproute2 procps sudo uidmap slirp4netns fuse-overlayfs ca-certificates >/dev/null 2>&1
-            apt-get install -y -qq passt netavark aardvark-dns >/dev/null 2>&1
-            apt-get install -y -qq python3 docker.io >/dev/null 2>&1; apt-get install -y -qq docker-cli >/dev/null 2>&1
-            /w/tools/explore/podman-measure.sh' > debian-${{ matrix.rel }}.md 2>&1 || true
+      - id: n
+        run: echo "f=$(echo '${{ matrix.base }}-${{ matrix.backend }}' | tr ':' '-').md" >> "$GITHUB_OUTPUT"
+      - run: tests/podman-leg.sh '${{ matrix.base }}' '${{ matrix.backend }}' > ${{ steps.n.outputs.f }} 2>&1 || true
       - uses: actions/upload-artifact@v4
-        with: { name: "debian-${{ matrix.rel }}", path: "debian-${{ matrix.rel }}.md" }
+        with: { name: "${{ steps.n.outputs.f }}", path: "${{ steps.n.outputs.f }}" }
   publish:
-    needs: [ native, debian ]
+    needs: [ leg ]
     if: always()
     runs-on: ubuntu-24.04
     steps:
@@ -41,5 +28,5 @@ jobs:
       - run: |
           git config user.name github-actions; git config user.email github-actions@github.com
           git checkout --orphan explore/podman-results; git rm -rfq --cached .
-          git add -f results; git commit -qm "Podman measurements from $GITHUB_SHA"
+          git add -f results; git commit -qm "Podman leg trial from $GITHUB_SHA"
           git push -f origin explore/podman-results
