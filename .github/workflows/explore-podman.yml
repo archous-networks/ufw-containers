@@ -9,7 +9,7 @@ jobs:
   native:
     strategy: { fail-fast: false, matrix: { os: [ ubuntu-22.04, ubuntu-24.04 ] } }
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq ufw podman nftables
@@ -19,13 +19,14 @@ jobs:
   debian:
     strategy: { fail-fast: false, matrix: { rel: [ '12', '13' ] } }
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - run: |
-          docker run --rm --privileged -e CI=1 -v "$PWD:/w:ro" -v /var/lib/containers -v /home debian:${{ matrix.rel }} bash -c '
+          docker run --rm --privileged -e CI=1 -v "$PWD:/w:ro" -v /var/lib/containers -v /var/lib/docker -v /var/lib/containerd -v /home debian:${{ matrix.rel }} bash -c '
             apt-get update -qq && DEBIAN_FRONTEND=noninteractive apt-get install -y -qq podman ufw iptables nftables curl iproute2 procps sudo uidmap slirp4netns fuse-overlayfs ca-certificates >/dev/null 2>&1
             apt-get install -y -qq passt netavark aardvark-dns >/dev/null 2>&1
+            apt-get install -y -qq python3 docker.io >/dev/null 2>&1; apt-get install -y -qq docker-cli >/dev/null 2>&1
             /w/tools/explore/podman-measure.sh' > debian-${{ matrix.rel }}.md 2>&1 || true
       - uses: actions/upload-artifact@v4
         with: { name: "debian-${{ matrix.rel }}", path: "debian-${{ matrix.rel }}.md" }
