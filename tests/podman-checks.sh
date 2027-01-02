@@ -195,7 +195,7 @@ if [ "$MODE" = both ]; then
     say "an operator's own before.init, without the Podman part"
     cp -a /etc/ufw/before.init /root/hook.ours
     printf '%s\n' '#!/bin/sh' 'for i in iptables ip6tables; do $i -F DOCKER-USER; $i -A DOCKER-USER -j RETURN; done 2>/dev/null' 'exit 0' > /etc/ufw/before.init
-    $T install "${FORCE[@]}" >/tmp/o 2>&1; is "install still succeeds" 0 $?
+    $T install "${FORCE[@]}" >/tmp/o 2>&1; r=$?; is "install still succeeds" 0 $r; [ $r = 0 ] || tail -40 /tmp/o
     is "Docker wired, Podman not" "1 0" "$(grep -cx '# BEGIN UFW-CONTAINERS' /etc/ufw/after.rules) $(grep -cx '# BEGIN UFW-CONTAINERS-PODMAN' /etc/ufw/after.rules)"
     ufw reload >/dev/null; ufw reload >/dev/null; healthy "two reloads with their hook"
     cp -a /root/hook.ours /etc/ufw/before.init

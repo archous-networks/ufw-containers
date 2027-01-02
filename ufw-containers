@@ -1627,7 +1627,7 @@ cmd_install() {
 
     # Podman's blocks. ufw-after-forward is declared for the parse only: in the
     # file it is ufw's own, and declaring it there would empty it.
-    local p4="" p6="" fam text
+    local p4="" p6="" fam text ipt
     for fam in 4 6; do
         [ "$fam" = 6 ] && [ ! -f "$AFTER6" ] && continue
         text="$(podman_stanza "$fam")" || continue
@@ -1732,6 +1732,10 @@ cmd_install() {
     fi
 
     head_ "applying"
+    # The live chain of an EARLIER install still jumps to ufw's chains, which
+    # stops ufw rebuilding them. Our hook empties it, but the hook here may now
+    # be the operator's own, from after Podman was wired. The reload refills it.
+    for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
     if ! ufw reload 2>&1 | sed 's/^/  /'; then
         : # ufw's exit code is unreliable through the pipe; the health check below decides
     fi
@@ -1753,6 +1757,7 @@ cmd_install() {
         bad "the firewall is NOT healthy after applying — rolling back"
         strip_stanza $AFTER4; strip_podman_stanza "$AFTER4"
         strip_stanza $AFTER6; strip_podman_stanza "$AFTER6"
+        for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
         ufw reload >/dev/null 2>&1
         if ufw status 2>/dev/null | grep -q 'Status: active'; then
             ok "rolled back; ufw is active again with your rules"
