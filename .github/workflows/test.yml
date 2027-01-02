@@ -36,7 +36,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: syntax
         run: |
-          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
+          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/podman-selftest.sh tests/podman-leg.sh tests/podman-checks.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: the operator-rule invariant actually fires
@@ -96,6 +96,8 @@ jobs:
 
       - name: published ports served over IPv6 by docker-proxy are reported
         run: tests/v6-proxy-selftest.sh
+      - name: Podman's networks, port list and generated rules
+        run: tests/podman-selftest.sh
 
       - name: nothing identifying is committed
         # This repository is going PUBLIC, and a one-time scan before the flip
@@ -123,7 +125,7 @@ jobs:
         # the build -- and the file is clean at this level, so there is nothing
         # to grandfather in. Lower the severity rather than restoring `|| true`
         # if that ever stops being true.
-        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh
+        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/podman-selftest.sh tests/podman-leg.sh tests/podman-checks.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh
 
       - name: Record this job's result for the README table
         if: always()
@@ -135,7 +137,7 @@ jobs:
           mkdir -p "$RUNNER_TEMP/result"
           printf 'lint\t%s\t-\t%s\t%s\t%s\t%s\n' \
             'shellcheck, syntax and 12 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
-            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, docker-proxy IPv6 ports, nothing identifying, platform matrix' \
+            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, docker-proxy IPv6 ports, Podman, nothing identifying, platform matrix' \
             > "$RUNNER_TEMP/result/lint.tsv"
 
       - uses: actions/upload-artifact@v4
@@ -507,6 +509,30 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  podman:
+    # Podman alone and Podman beside Docker, in the same kind of systemd
+    # container as the distro legs. Apart from them because the suite is about
+    # Docker, and each of these needs the firewall to itself.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [ 'debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04' ]
+        backend: [ nft, legacy ]
+    name: podman (${{ matrix.base }}, ${{ matrix.backend }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the Podman checks
+        run: |
+          set -o pipefail
+          tests/podman-leg.sh '${{ matrix.base }}' '${{ matrix.backend }}' 2>&1 | tee "$RUNNER_TEMP/leg.log"
+      - name: Show failures without a login
+        if: always()
+        run: |
+          grep '^FAIL  ' "$RUNNER_TEMP/leg.log" | sed 's/^FAIL  /::error::/' || true
+          grep '^SKIP  ' "$RUNNER_TEMP/leg.log" | sed 's/^SKIP  /::warning::skipped: /' || true
+
   vm:
     # ── REAL VIRTUAL MACHINES: EACH DISTRO ON ITS OWN KERNEL ───────────────
     # The distro legs above give us each release's USERSPACE on the runner's
@@ -768,7 +794,7 @@ jobs:
     # The cells are text rather than badge images because a badge carries one
     # bit, and one bit is what already failed here -- two green runs with the
     # rootless phase skipped on all ten legs. See tests/render-matrix.sh.
-    needs: [ shellcheck, bats, distro, vm, coverage ]
+    needs: [ shellcheck, bats, distro, podman, vm, coverage ]
     # always(), or the table would only ever record runs in which nothing
     # failed -- and a status table that cannot show a failure is decoration.
     # Restricted to pushes on main: a PR must not write to the branch, and the

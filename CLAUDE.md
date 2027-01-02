@@ -52,7 +52,7 @@ rule chains into Docker's `DOCKER-USER` hook.
    answer the same question, one of them is already wrong.
 7. **A check that cannot fail is not a check.** Every gate here has been run against a
    deliberately broken input to prove it fires — `invariant-selftest.sh`,
-   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
+   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `podman-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
 ## Tests run in GitHub Actions only

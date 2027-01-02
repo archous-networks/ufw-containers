@@ -29,6 +29,7 @@ for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
 | `before-init-selftest.sh` | who owns `before.init`, and that the snippet `install` prints satisfies `install` |
 | `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
 | `v6-proxy-selftest.sh` | published ports that `docker-proxy` serves over IPv6 are found, and reported as closed or open correctly |
+| `podman-selftest.sh` | both JSON shapes of `podman network inspect`, which ports an existing rule would open, the order in `FORWARD`, and the generated blocks |
 | `invariant-selftest.sh` | the suite's operator-rule check really fires |
 | `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
 
