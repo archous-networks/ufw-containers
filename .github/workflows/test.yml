@@ -370,7 +370,7 @@ jobs:
         # costs ~1s on a runner with one container and ~8s on the development
         # host, which has fifteen -- so a local run taking 10+ minutes is the
         # environment, not a regression.
-        timeout-minutes: 12
+        timeout-minutes: 15
         env:
           # The runner's own primary address — what the netns probe targets.
           HOST_IP: ""

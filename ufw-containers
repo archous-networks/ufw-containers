@@ -637,6 +637,7 @@ detect_engines() {
         docker() { return 1; }   # every docker query below then comes back empty
     fi
     [ "$(id -u)" -eq 0 ] && command -v podman >/dev/null 2>&1 && HAVE_PODMAN=1
+    PODMAN_NETS="$(query_podman_networks)"
     return 0
 }
 
@@ -1032,7 +1033,12 @@ report_v6_proxied() {
 # Parses `podman network inspect`, whose JSON has two shapes: netavark's, and
 # the CNI config file Podman 3 prints as it is. Python, because ufw needs it
 # anyway and jq is not installed by default.
-podman_networks() {   # name|driver|subnet, one line per subnet
+#
+# Asked ONCE per command, by detect_engines: install alone needs the answer ten
+# times, and Podman 3 takes long enough over each to add minutes to a CI run.
+PODMAN_NETS=""
+podman_networks() { [ -z "$PODMAN_NETS" ] || printf '%s\n' "$PODMAN_NETS"; }
+query_podman_networks() {   # name|driver|subnet, one line per subnet
     [ "$HAVE_PODMAN" -eq 1 ] || return 0
     local names py
     names="$(podman network ls -q 2>/dev/null)"

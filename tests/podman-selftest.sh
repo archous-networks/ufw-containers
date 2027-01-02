@@ -8,7 +8,7 @@ set -uo pipefail
 REPO="$(cd "$(dirname "$0")/.." && pwd)"
 TOOL="${TOOL:-$REPO/ufw-containers}"
 eval "$(grep -E '^(PODMAN_(BEGIN|END|CHAIN)|MARK_(BEGIN|END|UNSUP)|MARK_BEGIN_RE|MARK_END_RE|VERSION)=' "$TOOL")"
-for f in podman_networks podman_subnets podman_would_open podman_above_docker podman_stanza \
+for f in podman_networks query_podman_networks podman_subnets podman_would_open podman_above_docker podman_stanza \
          podman_stanza_subnets podman_rootless_ports stanza stanza_subnets; do
     # shellcheck disable=SC1090
     source <(sed -n "/^$f() {/,/^}/p" "$TOOL")
@@ -28,6 +28,7 @@ B="$(mktemp -d)"; ln -s "$(type -P grep)" "$(type -P id)" "$(type -P bash)" "$B/
 engines() { (
     # shellcheck disable=SC1090
     source <(sed -n '/^detect_engines() {/,/^}/p' "$TOOL")
+    query_podman_networks() { :; }
     PATH="$B"; hash -r; detect_engines; detect_engines; echo "$HAVE_DOCKER" ); }
 is "no docker, asked twice" 0 "$(engines)"
 printf '#!%s\necho "Docker version 29.1.3"\n' "$B/bash" > "$B/docker"; chmod +x "$B/docker"
@@ -39,17 +40,21 @@ rm -rf "$B"
 # ── networks ───────────────────────────────────────────────────────────────
 HAVE_PODMAN=1; HAVE_DOCKER=1; JSON=""
 ufw_python() { echo python3; }
+asked() { PODMAN_NETS="$(query_podman_networks)"; "$@"; }   # as detect_engines does
 podman() { case "$*" in "network ls -q") echo net ;; "network inspect net") printf '%s' "$JSON" ;; *) return 1 ;; esac; }
 JSON='[{"name":"podman","driver":"bridge","subnets":[{"subnet":"10.88.0.0/16"},{"subnet":"fd00:88::/64"}]},
        {"name":"lan","driver":"macvlan","subnets":[{"subnet":"192.0.2.0/24"}]}]'
-is "netavark: v4 bridge only" "10.88.0.0/16" "$(podman_subnets 4 | flat)"
-is "netavark: v6" "fd00:88::/64" "$(podman_subnets 6 | flat)"
+is "netavark: v4 bridge only" "10.88.0.0/16" "$(asked podman_subnets 4 | flat)"
+is "netavark: v6" "fd00:88::/64" "$(asked podman_subnets 6 | flat)"
 CNI='[{"cniVersion":"0.4.0","name":"podman","plugins":[{"type":"bridge","ipam":{"ranges":[[{"subnet":"10.88.0.0/16"}],[{"subnet":"fd00:88::/64"}]]}},{"type":"portmap"}]}]'
 NETAVARK="$JSON"; JSON="$CNI"
-is "CNI (Podman 3): v4" "10.88.0.0/16" "$(podman_subnets 4 | flat)"
-is "CNI (Podman 3): v6" "fd00:88::/64" "$(podman_subnets 6 | flat)"
-JSON="not json"; is "unreadable answer gives nothing" "" "$(podman_subnets 4)"
-HAVE_PODMAN=0; JSON="$NETAVARK"; is "not root: nothing" "" "$(podman_subnets 4)"; HAVE_PODMAN=1
+is "CNI (Podman 3): v4" "10.88.0.0/16" "$(asked podman_subnets 4 | flat)"
+is "CNI (Podman 3): v6" "fd00:88::/64" "$(asked podman_subnets 6 | flat)"
+JSON="not json"; is "unreadable answer gives nothing" "" "$(asked podman_subnets 4)"
+HAVE_PODMAN=0; JSON="$NETAVARK"; is "not root: nothing" "" "$(asked podman_subnets 4)"; HAVE_PODMAN=1
+PODMAN_NETS="$(query_podman_networks)"
+podman() { echo "podman was asked again" >&2; return 1; }
+is "the answer is kept, not asked for again" "10.88.0.0/16" "$(podman_subnets 4 2>&1)"
 
 # ── what existing rules would open ─────────────────────────────────────────
 podman_ports() { printf '%s\n' 'web|8080|80|tcp' 'dns|5300|53|udp'; }
