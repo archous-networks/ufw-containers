@@ -294,6 +294,12 @@ teardown() {
         sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/restore-new-binary"
         reinstall || true
     fi
+    # The remapped IPv6 test: its container and both of its rules.
+    if docker inspect proxysvc >/dev/null 2>&1; then
+        docker rm -f proxysvc >/dev/null 2>&1 || true
+        sudo ufw --force delete allow 18080/tcp >/dev/null 2>&1 || true
+        sudo ufw --force delete allow 18444/tcp >/dev/null 2>&1 || true
+    fi
     # A test that planted a 1.x binary at its own path (plant_old_binary).
     if [ -f "$BATS_FILE_TMPDIR/remove-old-binary" ]; then
         sudo rm -f /usr/local/sbin/ufw-docker "$BATS_FILE_TMPDIR/remove-old-binary"
@@ -1122,6 +1128,52 @@ v6nets() {
     echo "$output" | grep -q 'IPv6: Docker has no v6 networks; nothing to wire'
     # And it must NOT be reported as a fault: a v4-only Docker is a normal host.
     ! echo "$output" | grep -q 'IPv6 is NOT wired'
+}
+
+@test "IPv6: a published port with no v6 network is judged by its PUBLISHED port" {
+    # Docker's default. 18444 -> 18080 is remapped so the two families need
+    # DIFFERENT rules: v4 is DNATed and judged by 18080, v6 is a docker-proxy
+    # listener on the host and judged by 18444.
+    [ "$(v6nets)" -eq 0 ] || skip "Docker has IPv6 networks — this is the ip6tables-ON leg"
+    [ "$(cat /proc/sys/net/ipv6/conf/all/disable_ipv6 2>/dev/null)" = 0 ] \
+        || skip "IPv6 is off in this network namespace"
+    docker rm -f proxysvc >/dev/null 2>&1 || true
+    docker run -d --name proxysvc -p 18444:18080 python:3-alpine \
+        python -m http.server 18080 >/dev/null 2>&1
+    sleep 5
+    reinstall
+
+    # A listener must be there, or every "blocked" below is a pass for free.
+    [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 'http://[::1]:18444/')" = 200 ]
+    run sudo "$REPO/ufw-containers" status
+    [ "$status" -eq 0 ]
+    grep -q 'also listen on IPv6' <<< "$output"
+    grep -q '18444/tcp   (container port 18080)' <<< "$output"
+
+    [ "$(probe6 18444)" = 000 ]                     # default deny
+
+    sudo ufw allow 18080/tcp >/dev/null 2>&1        # the container port: v4 only
+    [ "$(probe 18444)" = 200 ]
+    [ "$(probe6 18444)" = 000 ]
+    sudo ufw --force delete allow 18080/tcp >/dev/null 2>&1
+
+    sudo ufw allow 18444/tcp >/dev/null 2>&1        # the published port: v6 only
+    [ "$(probe 18444)" = 000 ]
+    [ "$(probe6 18444)" = 200 ]
+    sudo ufw --force delete allow 18444/tcp >/dev/null 2>&1
+
+    # On a default-allow host it is open, and status has to say so.
+    touch "$BATS_FILE_TMPDIR/restore-default-incoming"
+    sudo ufw default allow incoming >/dev/null 2>&1
+    [ "$(probe 18444)" = 000 ]
+    [ "$(probe6 18444)" = 200 ]
+    run sudo "$REPO/ufw-containers" status
+    grep -q 'OPEN over IPv6' <<< "$output"
+    sudo ufw default deny incoming >/dev/null 2>&1
+
+    docker rm -f proxysvc >/dev/null 2>&1
+    run sudo "$REPO/ufw-containers" status
+    absent grep -q '18444/tcp' <<< "$output"
 }
 
 @test "IPv6: ufw governs a v6-published container port exactly as it does v4" {

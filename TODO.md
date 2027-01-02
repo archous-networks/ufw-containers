@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**Open, in this order: V1, then P1.** The rest of this file records what was done and why.
+**Open: P1.** The rest of this file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -18,7 +18,6 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 
 | # | | | |
 |---|---|---|---|
-| **V1** | S1 [verified] | **`status` is silent about v6 reaching published ports through `docker-proxy`** | On Docker's defaults (no v6 networks, `userland-proxy` on) every published port also listens on `[::]` via `docker-proxy`, governed by plain ufw rules on the *published* port under ufw's default policy. `status` prints "nothing to wire" — a false all-clear, the rootless defect again; on `default allow incoming` those ports are open over v6. Detect `[::]` `docker-proxy` listeners, name them, and say which rules govern them (and that the container port's rule does not). Add a suite test: v6 probe of a remapped port with daemon `ipv6` off, both ways, plus `userland-proxy: false`. Docs: caveats.md, *IPv6 to a published port goes through docker-proxy* |
 | **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
 
 ### P1 · Podman
@@ -39,6 +38,11 @@ nftables backend; see [FUTURE.md](FUTURE.md), H2.
 
 ## Implemented since this list was written
 
+- **2.0.1 (V1): `status` lists published ports that answer over IPv6.** On Docker's
+  defaults they are `docker-proxy` listeners on the host, judged by the *published* port
+  under ufw's default policy, and `status` said only "nothing to wire". It now names them
+  and warns when the default policy leaves them open. Not done: a live test with
+  `userland-proxy: false`, which removes the listeners; the selftest covers "none found".
 - **2.0.0: renamed from `ufw-docker` to `ufw-containers`.** `chaifeng/ufw-docker` is older,
   far better known and works differently, yet shared our command name and two subcommands.
   Following the wrong guide on a live firewall was the risk. Not `docker-ufw`: the same

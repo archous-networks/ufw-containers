@@ -22,7 +22,7 @@ sudo ufw deny 8089/tcp      # ...and this now genuinely closes it
 That URL is a **release**, not the tip of `main`. Installing from `main` means whatever
 commit happened to be there when you ran it — possibly one mid-push — on a tool that
 rewrites your firewall. Pin a version with
-`releases/download/v2.0.0/ufw-containers`. → [releases.md](docs/releases.md)
+`releases/download/v2.0.1/ufw-containers`. → [releases.md](docs/releases.md)
 
 One file. No new commands to learn — you keep using `ufw`.
 

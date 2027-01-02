@@ -174,12 +174,14 @@ What follows from it:
   so `ufw allow from <v6 addr>` works; an **application-level** allowlist behind the
   proxy (a reverse proxy's `remote_ip`, an app's IP check) sees only the gateway and
   will refuse, or worse admit, every v6 client alike.
-- **`status` says nothing about it.** It reports *"Docker has no v6 networks; nothing to
-  wire"*, which is true of the stanza and silent about published ports that are reachable
-  over v6 — the same false all-clear the rootless section calls the real defect. See
-  TODO.md, V1.
+- **`status` lists these ports** (since 2.0.1), with the container port beside each
+  published one: closed unless allowed on a default-deny host, a warning that they are
+  **open** on a default-allow one. Before that it said only *"Docker has no v6 networks;
+  nothing to wire"*, which is true of the stanza and reads as an all-clear.
+- **With `IPV6=no` in `/etc/default/ufw`** ufw drops all IPv6, so these ports are closed
+  whatever the rules say.
 
-Not yet in the suite: this was measured once, by hand. `userland-proxy: false` in
+The suite probes a remapped port both ways over both families. `userland-proxy: false` in
 `daemon.json` removes the `[::]` listeners entirely (v6 to a published port then gets a
 TCP RST); that has not been measured here.
 
