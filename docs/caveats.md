@@ -178,6 +178,8 @@ What follows from it:
   published one: closed unless allowed on a default-deny host, a warning that they are
   **open** on a default-allow one. Before that it said only *"Docker has no v6 networks;
   nothing to wire"*, which is true of the stanza and reads as an all-clear.
+- **Docker 20.10.0 to 20.10.5** (Debian 11 ships 20.10.5) do not listen on `[::]` at all, a
+  Docker bug fixed in 20.10.6. Upgrading Docker there makes these ports answer over IPv6.
 - **With `IPV6=no` in `/etc/default/ufw`** ufw drops all IPv6, so these ports are closed
   whatever the rules say.
 

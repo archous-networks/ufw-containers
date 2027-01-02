@@ -1143,6 +1143,18 @@ v6nets() {
     sleep 5
     reinstall
 
+    # Docker 20.10.0 to 20.10.5 (Debian 11 ships .5) never listen on [::] at
+    # all: moby#42205, fixed in 20.10.6. Nothing to report there, and `status`
+    # must not claim otherwise. Any other version has to pass the full test.
+    case "$(docker version --format '{{.Server.Version}}')" in
+        20.10.[0-5]|20.10.[0-5][-+]*)
+            run sudo "$REPO/ufw-containers" status
+            absent grep -q '18444/tcp   (container' <<< "$output"
+            [ "$(probe6 18444)" = 000 ]
+            docker rm -f proxysvc >/dev/null 2>&1
+            return 0 ;;
+    esac
+
     # A listener must be there, or every "blocked" below is a pass for free.
     [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 5 'http://[::1]:18444/')" = 200 ]
     run sudo "$REPO/ufw-containers" status
