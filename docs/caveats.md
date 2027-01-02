@@ -121,6 +121,19 @@ has them and we are not wired — a v4-only setup that looks complete is worse t
 > correctly blocked port. That cost a real debugging round here: the firewall was working
 > the entire time and the service was not listening.
 
+## Podman on the same host — its containers can reach Docker's without a rule
+
+Podman is not supported yet, and next to Docker it has a gap this tool does not close.
+The first rootful Podman container puts Podman's own chain **above** `DOCKER-USER`, and
+that chain accepts everything coming from a Podman container. Measured: with no ufw rule,
+a Podman container then reaches a Docker container's published port. Restarting Docker
+moves `DOCKER-USER` back to the top, until the order changes again. In the other
+direction, Docker containers reach Podman's published ports with no rule at all.
+
+Traffic from **outside** is not affected: in the same tests it stayed blocked for both.
+Rootful Podman's own ports are closed by ufw's default policy and opened with
+`ufw route allow proto tcp to any port <container port>`. → TODO.md, P1
+
 ## IPv6 to a published port goes through docker-proxy — judged by the PUBLISHED port
 
 The section above is about v6-enabled Docker *networks*. The common case is the other one:

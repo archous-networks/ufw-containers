@@ -22,17 +22,34 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 
 ### P1 · Podman
 
-Nothing here has been tried against Podman. What has to be measured first:
+Measured 2027-01-02 in CI (branch `explore/podman`) on Debian 12 and 13 and Ubuntu 22.04
+and 24.04, which covers Podman's three firewall methods: CNI, netavark with iptables, and
+netavark with native nftables (Debian 13).
 
-- **Rootful:** there is no `DOCKER-USER`, so this needs another hook. Which chains its
-  network backend creates, whether they are iptables or native nftables, and what survives
-  `ufw reload` and a boot.
-- **Rootless:** expected to behave like rootless Docker, a userspace listener on `INPUT`
-  that plain ufw already governs. If so the job is to name it in `status`, not wire it.
-- **Both engines on one host.**
+| | result |
+|---|---|
+| rootful published port, ufw default deny | **closed already**, on all four, nftables included. Open with ufw disabled, so the probe was good |
+| what opens it | `ufw route allow … port <container port>`. Plain `ufw allow`, by either port, does nothing |
+| rootless published port | a host listener: plain `ufw allow <published port>`, as with rootless Docker |
+| Podman container → Docker container | **reached with no rule** while Podman's chain sits above `DOCKER-USER`, which is where the first Podman container puts it. Blocked once Docker restarts and moves `DOCKER-USER` back to the top |
+| Docker container → Podman container | **always reached with no rule**: our stanza exempts Docker's own subnets as a source, and Docker then accepts them |
+| a rule already at the top of `FORWARD` | stays there when more containers start and after `podman network reload` |
 
-If rootful Podman is native nftables, it may share a second implementation with Docker's
-nftables backend; see [FUTURE.md](FUTURE.md), H2.
+Both cross-engine rows were measured on Ubuntu with Docker 28.0.4 and this tool installed.
+
+**Decided:** both engines on one host is a supported setup. Neither may reach the other's
+containers without a ufw rule, and `ufw route` rules are the way to allow it. One command,
+one `before.init` hook and one repair unit; a separate marked stanza and separate chains
+per engine.
+
+**Still to measure:** whether declaring Podman's chain and its jump ahead of time, below
+ours, keeps the order across a boot; Docker beside nftables Podman; IPv6; custom networks
+and pods; container access to the internet (tried, but the control failed too, so the
+result says nothing).
+
+**Still to decide:** whether plain `ufw allow` should open Podman ports as it does
+Docker's. It would match, but on a host that already runs Podman, installing would *open*
+ports that an existing plain rule names and that are closed today.
 
 ---
 
