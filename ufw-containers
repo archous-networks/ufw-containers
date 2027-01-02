@@ -1137,8 +1137,12 @@ podman_would_open() {
 # host, so ufw's INPUT rules govern them and nothing here does.
 podman_rootless_ports() {
     ss -Hltunp 2>/dev/null \
-        | sed -nE 's/^(tcp|udp) .* ([^ ]+):([0-9]+) +[^ ]+ +users:\(\("(rootlessport|slirp4netns|pasta|passt)[^"]*",pid=([0-9]+).*/\3\/\1 \5 \2/p' \
-        | while read -r port pid addr; do
+        | sed -nE 's/^(tcp|udp) .* ([^ ]+):([0-9]+) +[^ ]+ +users:\(\("(rootlessport|slirp4netns|pasta|passt|exe)[^"]*",pid=([0-9]+).*/\3\/\1 \5 \2 \4/p' \
+        | while read -r port pid addr prog; do
+            # Podman 3's rootlessport runs as /proc/self/exe and is called just that.
+            if [ "$prog" = exe ]; then
+                case "$(proxy_args "$pid")" in *rootlessport*) ;; *) continue ;; esac
+            fi
             case "$addr" in 127.*|'[::1]') continue ;; esac
             printf '%s|%s\n' "$port" "$(ps -o user:32= -p "$pid" 2>/dev/null | tr -d ' ')"
         done | sort -u

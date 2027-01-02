@@ -111,9 +111,12 @@ ps() { echo alice; }
 SS='tcp LISTEN 0 4096 *:8080 *:* users:(("rootlessport",pid=10,fd=10))
 tcp LISTEN 0 128 0.0.0.0:9090 0.0.0.0:* users:(("pasta.avx2",pid=11,fd=6))
 tcp LISTEN 0 128 127.0.0.1:7000 0.0.0.0:* users:(("pasta.avx2",pid=11,fd=7))
+tcp LISTEN 0 4096 *:8443 *:* users:(("exe",pid=20,fd=12))
+tcp LISTEN 0 4096 *:9443 *:* users:(("exe",pid=21,fd=12))
 tcp LISTEN 0 128 0.0.0.0:22 0.0.0.0:* users:(("sshd",pid=12,fd=3))'
 ss() { printf '%s\n' "$SS"; }
-is "rootlessport and pasta, not loopback, not sshd" "8080/tcp|alice 9090/tcp|alice" "$(podman_rootless_ports | flat)"
+proxy_args() { [ "$1" = 20 ] && echo containers-rootlessport || echo /proc/self/exe; }
+is "rootlessport under both its names and pasta; not loopback, sshd or some other exe" "8080/tcp|alice 8443/tcp|alice 9090/tcp|alice" "$(podman_rootless_ports | flat)"
 
 [ "$fail" -eq 0 ] && echo "podman selftest: all good"
 exit $fail

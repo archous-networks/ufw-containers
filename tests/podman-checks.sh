@@ -158,7 +158,13 @@ ufw allow 80/tcp >/dev/null; is "open with a rule, v4 and v6" "200 200" "$(out 1
 ufw delete allow 80/tcp >/dev/null
 
 say "a pod"
-if podman pod create --name p1 -p 18085:80 >/tmp/o 2>&1 && podman run -d --pod p1 --name cp $IMG "${WEB[@]}" >/tmp/o 2>&1; then
+pod() {   # extra arguments for `pod create`
+    podman pod rm -f p1 >/dev/null 2>&1
+    podman pod create "$@" --name p1 -p 18085:80 >/tmp/o 2>&1 && podman run -d --pod p1 --name cp $IMG "${WEB[@]}" >/tmp/o 2>&1
+}
+# In a nested container systemd often refuses the pod its own cgroup, which has
+# nothing to do with its network. Podman 4 can do without one.
+if pod || pod --share-parent=false; then
     sleep 2; is "closed" 000 "$(out 18085)"; ufw allow 80/tcp >/dev/null; is "open with a rule" 200 "$(out 18085)"
     $T containers | grep 18085 >/dev/null && pass "its port is listed" || fail "its port is not listed"
     ufw delete allow 80/tcp >/dev/null
