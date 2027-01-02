@@ -350,6 +350,14 @@ So these legs, with the VM legs, are the **per-push gate**. What they leave open
 machine starting: `tests/cold-boot-check.sh` on hardware you can afford to lose, after
 anything that touches boot or self-heal.
 
+### Podman
+
+`tests/podman-leg.sh <base> <nft|legacy>` boots the same kind of container as a distro leg,
+once with both engines and once with Docker removed, and runs `tests/podman-checks.sh`
+inside it before and after an init boot. Every "blocked" there is paired with an "open" on
+the same port. Skips (a pod or a rootless container that would not start) appear as warnings
+on the job, so they cannot pass for coverage.
+
 ### Three phases the bats suite structurally cannot run
 
 Each needs something outside a single test process — a container restart, a second

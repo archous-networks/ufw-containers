@@ -121,18 +121,12 @@ has them and we are not wired — a v4-only setup that looks complete is worse t
 > correctly blocked port. That cost a real debugging round here: the firewall was working
 > the entire time and the service was not listening.
 
-## Podman on the same host — its containers can reach Docker's without a rule
+## Podman: plain rules wait for your confirmation
 
-Podman is not supported yet, and next to Docker it has a gap this tool does not close.
-The first rootful Podman container puts Podman's own chain **above** `DOCKER-USER`, and
-that chain accepts everything coming from a Podman container. Measured: with no ufw rule,
-a Podman container then reaches a Docker container's published port. Restarting Docker
-moves `DOCKER-USER` back to the top, until the order changes again. In the other
-direction, Docker containers reach Podman's published ports with no rule at all.
-
-Traffic from **outside** is not affected: in the same tests it stayed blocked for both.
-Rootful Podman's own ports are closed by ufw's default policy and opened with
-`ufw route allow proto tcp to any port <container port>`. → TODO.md, P1
+`install` wires rootful Podman too, but a plain `ufw allow` opens Podman's ports only after
+`install --podman-plain-rules`, because those ports are closed today and an existing rule
+could open them. Docker and Podman containers reach each other only by ufw rule. Rootless
+Podman is governed by plain rules for the **published** port. → [podman.md](podman.md)
 
 ## IPv6 to a published port goes through docker-proxy — judged by the PUBLISHED port
 

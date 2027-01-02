@@ -9,7 +9,8 @@
      "skipped entirely", and that difference has gone unnoticed here
      before. See docs/testing.md. -->
 
-Make plain `ufw allow` and `ufw deny` actually govern **Docker-published ports**.
+Make plain `ufw allow` and `ufw deny` actually govern **Docker-published ports**, and
+[Podman's](docs/podman.md) too.
 
 ```bash
 curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/download/ufw-containers \
@@ -22,7 +23,7 @@ sudo ufw deny 8089/tcp      # ...and this now genuinely closes it
 That URL is a **release**, not the tip of `main`. Installing from `main` means whatever
 commit happened to be there when you ran it — possibly one mid-push — on a tool that
 rewrites your firewall. Pin a version with
-`releases/download/v2.0.1/ufw-containers`. → [releases.md](docs/releases.md)
+`releases/download/v2.1.0/ufw-containers`. → [releases.md](docs/releases.md)
 
 One file. No new commands to learn — you keep using `ufw`.
 
@@ -95,6 +96,7 @@ the *published* port, so a remapped port needs a rule for each family.
 | [Day-to-day operation](docs/operations.md) | `--dry-run`, `status --rules`, versions, backups, when to re-run `install` |
 | [Logging](docs/logging.md) | `[UFW CONTAINER BLOCK]`, the audit trail, and what is recorded where |
 | [Rule scoping](docs/scoping.md) | which rules reach the host, which reach containers |
+| [Podman](docs/podman.md) | alone or beside Docker, and why its plain rules need confirming |
 | [Per-container rules](docs/per-container.md) | targeting one container rather than a port |
 | [Where a WAF fits](docs/waf.md) | why an edge WAF is not a substitute, and why this tool is what makes one worth having |
 | [Releases and verifying a download](docs/releases.md) | why not to install from `main`, pinning a version, checksums |
@@ -114,6 +116,8 @@ the *published* port, so a remapped port needs a rule for each family.
 | `sudo ufw-containers install` | wire it up. Safe to re-run; that is how you pick up new subnets or a new version |
 | `sudo ufw-containers install --dry-run` | print the exact stanza it would write — changes nothing |
 | `sudo ufw-containers install --no-selfheal` | …without the boot-repair unit |
+| `sudo ufw-containers install --podman-plain-rules` | …and let plain `ufw allow` open Podman ports. Without it `install` only lists what would open |
+| `sudo ufw-containers install --no-podman` | …and leave Podman alone |
 | `sudo ufw-containers status` | what is wired and whether it is healthy. **Exit 1 = needs attention** |
 | `sudo ufw-containers status --rules` | …and the rules containers are actually judged by |
 | `sudo ufw-containers status --json` | the same report, machine-readable, for monitoring |

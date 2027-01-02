@@ -21,7 +21,7 @@ curl -fsSL https://github.com/archous-networks/ufw-containers/releases/latest/do
   | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
 
 # a pinned version — these bytes, permanently
-curl -fsSL https://github.com/archous-networks/ufw-containers/releases/download/v2.0.1/ufw-containers \
+curl -fsSL https://github.com/archous-networks/ufw-containers/releases/download/v2.1.0/ufw-containers \
   | sudo install -m 0755 /dev/stdin /usr/local/sbin/ufw-containers
 ```
 

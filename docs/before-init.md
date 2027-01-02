@@ -68,6 +68,10 @@ empties `DOCKER-USER`, leaves it alone, and `status` says it is your own. (Up to
 refused the same file again, snippet and all.) The check reads the text, ignoring
 comments; it cannot tell that the lines sit under the right `case` branch.
 
+With Podman wired, the hook also empties `ufw-containers-podman`, for the same reason, and
+keeps Podman's `FORWARD` jump below `DOCKER-USER`. Your own hook needs both: copy
+`flush_podman` and `order_podman` from the one this tool generates. → [podman.md](podman.md)
+
 ## Removal
 
 `remove` restores the original from `/etc/ufw/before.init.ufw-containers-backup`. If there was

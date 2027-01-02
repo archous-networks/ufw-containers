@@ -55,7 +55,7 @@ for mode in $MODES; do
         if [ $mode = both ]; then systemctl restart docker; fi" >/dev/null || exit 1
     dexec mkdir -p /root/w
     tar -C "$REPO" -cf - ufw-containers tests | docker exec -i "$N" tar -C /root/w -xf - || exit 1
-    docker save "$IMG" | docker exec -i "$N" sh -c 'cat > /home/img.tar' || exit 1
+    docker save "$IMG" | docker exec -i "$N" sh -c 'cat > /opt/img.tar' || exit 1
     dexec /root/w/tests/podman-checks.sh "$mode" main || rc=1
     say "$mode: init boot"
     docker restart "$N" >/dev/null; booted || echo "note: systemd did not settle"

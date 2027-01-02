@@ -26,6 +26,7 @@ flat() { paste -sd' ' -; }
 # that is, and podman-docker's. Asked twice, because install does.
 B="$(mktemp -d)"; ln -s "$(type -P grep)" "$(type -P id)" "$(type -P bash)" "$B/"
 engines() { (
+    # shellcheck disable=SC1090
     source <(sed -n '/^detect_engines() {/,/^}/p' "$TOOL")
     PATH="$B"; hash -r; detect_engines; detect_engines; echo "$HAVE_DOCKER" ); }
 is "no docker, asked twice" 0 "$(engines)"
