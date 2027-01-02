@@ -47,9 +47,10 @@ ours, keeps the order across a boot; Docker beside nftables Podman; IPv6; custom
 and pods; container access to the internet (tried, but the control failed too, so the
 result says nothing).
 
-**Still to decide:** whether plain `ufw allow` should open Podman ports as it does
-Docker's. It would match, but on a host that already runs Podman, installing would *open*
-ports that an existing plain rule names and that are closed today.
+**Also decided:** plain `ufw allow` opens Podman ports as it does Docker's. On a host that
+already runs Podman that can *open* ports an existing plain rule names and that are closed
+today, so `install` lists them first and leaves plain rules off for Podman until the
+operator confirms.
 
 ---
 
