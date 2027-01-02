@@ -35,9 +35,8 @@ D
 done
 docker pull -q "$IMG" >/dev/null || exit 1
 
-rc=0
-for mode in $MODES; do
-    N="podman-leg-$mode"
+run_mode() {   # $1 = mode; its own container, network namespace and daemons
+    local mode="$1" rc=0 flush N="podman-leg-$1"
     dexec() { docker exec "$N" "$@"; }
     booted() {
         for _ in $(seq 60); do
@@ -48,20 +47,29 @@ for mode in $MODES; do
     docker rm -fv "$N" >/dev/null 2>&1
     docker run -d --name "$N" --privileged --cgroupns=host -v /sys/fs/cgroup:/sys/fs/cgroup:rw \
         -v /var/lib/docker -v /var/lib/containerd -v /var/lib/containers -v /home \
-        --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec,mode=1777 "podman-leg-$mode" >/dev/null || exit 1
+        --tmpfs /run --tmpfs /run/lock --tmpfs /tmp:exec,mode=1777 "podman-leg-$mode" >/dev/null || return 1
     booted || echo "note: systemd did not settle"
     if [ "$BACKEND" = legacy ]; then flush='nft flush ruleset;'; else flush=''; fi
     dexec sh -c "update-alternatives --set iptables /usr/sbin/iptables-$BACKEND && update-alternatives --set ip6tables /usr/sbin/ip6tables-$BACKEND && $flush
-        if [ $mode = both ]; then systemctl restart docker; fi" >/dev/null || exit 1
+        if [ $mode = both ]; then systemctl restart docker; fi" >/dev/null || return 1
     dexec mkdir -p /root/w
-    tar -C "$REPO" -cf - ufw-containers tests | docker exec -i "$N" tar -C /root/w -xf - || exit 1
-    docker save "$IMG" | docker exec -i "$N" sh -c 'cat > /opt/img.tar' || exit 1
+    tar -C "$REPO" -cf - ufw-containers tests | docker exec -i "$N" tar -C /root/w -xf - || return 1
+    docker save "$IMG" | docker exec -i "$N" sh -c 'cat > /opt/img.tar' || return 1
     dexec /root/w/tests/podman-checks.sh "$mode" main || rc=1
     say "$mode: init boot"
     docker restart "$N" >/dev/null; booted || echo "note: systemd did not settle"
     sleep 25      # the self-heal unit waits 20s before it looks
     dexec /root/w/tests/podman-checks.sh "$mode" afterboot || rc=1
     docker rm -fv "$N" >/dev/null 2>&1
-done
+    return $rc
+}
+
+# The modes share nothing, so they run side by side. Each writes its own log,
+# printed whole afterwards: two interleaved logs would be unreadable.
+LOGS="$(mktemp -d)"; rc=0; pids=()
+for mode in $MODES; do run_mode "$mode" > "$LOGS/$mode" 2>&1 & pids+=($!); done
+for pid in "${pids[@]}"; do wait "$pid" || rc=1; done
+for mode in $MODES; do cat "$LOGS/$mode"; done
+rm -rf "$LOGS"
 say "podman leg $BASE / $BACKEND -> rc=$rc"
 exit $rc
