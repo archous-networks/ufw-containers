@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**Open: P1.** The rest of this file records what was done and why.
+**Nothing is open.** This file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -18,7 +18,7 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 
 | # | | | |
 |---|---|---|---|
-| **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
+| ~~**P1**~~ | S2 | **Support Podman** | Done in 2.1.0. How it works: [docs/podman.md](docs/podman.md). What was measured first: below |
 
 ### P1 · Podman
 
@@ -62,21 +62,21 @@ Unwired, each engine reached the other with no rule on all four. Wired, both dir
 were closed; `ufw allow 80` opened both engines; a `ufw route allow` from one subnet to the
 other opened that direction only. This held through a recreated container, a Docker
 restart, two ufw reloads (12 logging chains and the SSH rule intact) and
-`podman network reload`, whichever engine started first. One hole: on both Ubuntu runs Docker
-failed its first start in the Podman-first order. It started on the next try with the same
-rules, so systemd's restart limit is the likely cause, not confirmed.
+`podman network reload`, whichever engine started first. Docker
+once failed its first start with Podman already running, on both Ubuntu runs; the legs now
+start it exactly once in that state and it comes up every time, which leaves systemd's limit
+on rapid restarts as the likely cause.
 
 Also measured: ufw governs custom networks on v4 and v6 (all four) and pods (Ubuntu; they
 would not start in the Debian containers). With nftables Podman (Debian 13), ufw's default
 deny **cuts containers off from the outside**, with or without this tool; on the other
 three Podman's own accept lets them out.
 
-**Build, as 2.1.0:** (1) detect Podman, rootful and rootless, and its subnets; (2) the
-second stanza, the hook and `remove`; (3) the confirmation in `install`; (4) `status`:
-per-engine wiring, drift, rootless ports, and the Debian 13 outbound block with the rule
-that fixes it; (5) CI legs for Podman alone and both engines. **Not measured yet, so the
-legs must:** Podman with no Docker, a real init boot, IPv6 through this wiring,
-iptables-legacy, and pods on Debian.
+**Built in 2.1.0.** `tests/podman-leg.sh` proves it on all four systems and both iptables
+backends, with Podman alone and beside Docker, before and after an init boot, including what
+was unmeasured above: IPv6 through this wiring, iptables-legacy, and pods on Debian. The
+trials also found that `remove` left the chain `ufw-containers-logging-deny` behind, unused,
+since 2.0.0; it goes now.
 
 ---
 
