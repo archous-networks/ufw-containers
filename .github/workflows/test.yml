@@ -19,9 +19,42 @@ on:
 
 permissions:
   contents: read
+  actions: read      # to find an earlier run of the same files
+
+# A new push to a pull request cancels the run of the one before it. Nothing
+# else is ever cancelled: every other run has a group of its own.
+concurrency:
+  group: test-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
+  reuse:
+    # ── ONE FULL RUN PER VERSION OF THE FILES ──────────────────────────────
+    # The pull request runs everything. The merge to main and the release tag
+    # then have the same files, and reuse that result if it can be proven;
+    # otherwise they run everything too. See tests/reuse-run.sh.
+    # To force a fresh run, start this workflow or the release by hand.
+    runs-on: ubuntu-24.04
+    outputs:
+      run: ${{ steps.find.outputs.run }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: find
+        if: github.event_name == 'push'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          run="$(tests/reuse-run.sh)"
+          echo "run=$run" >> "$GITHUB_OUTPUT"
+          if [ -n "$run" ]; then
+            echo "::notice::these exact files passed in https://github.com/$GITHUB_REPOSITORY/actions/runs/$run -- not running the tests again"
+          else
+            echo "no earlier full pass of these files; running everything"
+          fi
+
   shellcheck:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     # PINNED, like every other job here. `ubuntu-latest` is a moving label --
     # GitHub is rolling it from 24.04 to 26.04 through November 2026 -- so it
     # silently changes the kernel and the toolchain under a suite whose entire
@@ -36,7 +69,7 @@ jobs:
       - run: sudo apt-get update -qq && sudo apt-get install -y -qq shellcheck
       - name: syntax
         run: |
-          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
+          for f in ufw-containers tests/netns-probe.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/podman-selftest.sh tests/podman-leg.sh tests/podman-checks.sh tests/reuse-run.sh tests/reuse-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/lint-sanitize.sh tests/coverage-shim/sudo tests/kcov-summary.sh; do
             bash -n "$f" && echo "ok  $f"
           done
       - name: the operator-rule invariant actually fires
@@ -96,6 +129,10 @@ jobs:
 
       - name: published ports served over IPv6 by docker-proxy are reported
         run: tests/v6-proxy-selftest.sh
+      - name: Podman's networks, port list and generated rules
+        run: tests/podman-selftest.sh
+      - name: when a merge or a release may skip the tests
+        run: tests/reuse-selftest.sh
 
       - name: nothing identifying is committed
         # This repository is going PUBLIC, and a one-time scan before the flip
@@ -123,7 +160,7 @@ jobs:
         # the build -- and the file is clean at this level, so there is nothing
         # to grandfather in. Lower the severity rather than restoring `|| true`
         # if that ever stops being true.
-        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh
+        run: shellcheck -S warning tests/coverage-shim/sudo tests/kcov-summary.sh ufw-containers tools/ufw-containers-survey tests/netns-probe.sh tests/run.sh tests/invariant-selftest.sh tests/lint-functions.sh tests/lint-supported.sh tests/ssh-detect-selftest.sh tests/ssh-access-selftest.sh tests/before-init-selftest.sh tests/rename-selftest.sh tests/prev-revision.sh tests/firewall-backend-selftest.sh tests/ufw-ipv6-selftest.sh tests/v6-proxy-selftest.sh tests/podman-selftest.sh tests/podman-leg.sh tests/podman-checks.sh tests/reuse-run.sh tests/reuse-selftest.sh tests/lint-sanitize.sh tests/lint-version.sh tests/cold-boot-check.sh tests/container-leg.sh tests/leg-coldboot.sh tests/leg-rootless.sh tests/leg-load.sh tests/leg-summary.sh tests/annotate-failures.sh tests/render-matrix.sh tests/vm-leg.sh
 
       - name: Record this job's result for the README table
         if: always()
@@ -134,8 +171,8 @@ jobs:
           st=pass; [ "${{ job.status }}" = success ] || st=fail
           mkdir -p "$RUNNER_TEMP/result"
           printf 'lint\t%s\t-\t%s\t%s\t%s\t%s\n' \
-            'shellcheck, syntax and 12 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
-            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, docker-proxy IPv6 ports, nothing identifying, platform matrix' \
+            'shellcheck, syntax and 14 pure-logic gates' 'ubuntu-24.04' "$(uname -r)" "$st" \
+            'invariant, functions, version, SSH matcher, SSH access and replay, before.init ownership, firewall backend, ufw IPv6 switch, docker-proxy IPv6 ports, Podman, reusing a run, nothing identifying, platform matrix' \
             > "$RUNNER_TEMP/result/lint.tsv"
 
       - uses: actions/upload-artifact@v4
@@ -147,6 +184,8 @@ jobs:
           if-no-files-found: warn
 
   bats:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     runs-on: ${{ matrix.runner }}
     # Was 15, and a run that failed late then spent 13 minutes in teardown got
     # CANCELLED instead of reporting -- losing the diagnostics that would have
@@ -331,7 +370,7 @@ jobs:
         # costs ~1s on a runner with one container and ~8s on the development
         # host, which has fifteen -- so a local run taking 10+ minutes is the
         # environment, not a regression.
-        timeout-minutes: 12
+        timeout-minutes: 15
         env:
           # The runner's own primary address — what the netns probe targets.
           HOST_IP: ""
@@ -388,6 +427,8 @@ jobs:
         run: sudo timeout 180 /usr/local/sbin/ufw-containers rescue || true
 
   distro:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     # ── THE REAL-WORLD MATRIX ──────────────────────────────────────────────
     # The `bats` job above tests ONE environment: Ubuntu 24.04 with iptables
     # 1.8.10, because that is what a GitHub runner is. Nothing in the fleet
@@ -507,7 +548,35 @@ jobs:
           retention-days: 7
           if-no-files-found: warn
 
+  podman:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
+    # Podman alone and Podman beside Docker, in the same kind of systemd
+    # container as the distro legs. Apart from them because the suite is about
+    # Docker, and each of these needs the firewall to itself.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        base: [ 'debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04' ]
+        backend: [ nft, legacy ]
+    name: podman (${{ matrix.base }}, ${{ matrix.backend }})
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the Podman checks
+        run: |
+          set -o pipefail
+          tests/podman-leg.sh '${{ matrix.base }}' '${{ matrix.backend }}' 2>&1 | tee "$RUNNER_TEMP/leg.log"
+      - name: Show failures without a login
+        if: always()
+        run: |
+          grep '^FAIL  ' "$RUNNER_TEMP/leg.log" | sed 's/^FAIL  /::error::/' || true
+          grep '^SKIP  ' "$RUNNER_TEMP/leg.log" | sed 's/^SKIP  /::warning::skipped: /' || true
+
   vm:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     # ── REAL VIRTUAL MACHINES: EACH DISTRO ON ITS OWN KERNEL ───────────────
     # The distro legs above give us each release's USERSPACE on the runner's
     # kernel, which is where most behaviour lives. These give us its KERNEL.
@@ -586,6 +655,8 @@ jobs:
           if-no-files-found: warn
 
   coverage:
+    needs: reuse
+    if: ${{ !cancelled() && needs.reuse.outputs.run == '' }}
     # ── LINE COVERAGE OF `ufw-containers` ──────────────────────────────────────
     # kcov traces bash through bats' subshells (verified), so this is the real
     # suite exercising the real tool, not a proxy.
@@ -760,6 +831,35 @@ jobs:
         timeout-minutes: 5
         run: sudo timeout 180 /usr/local/sbin/ufw-containers rescue || true
 
+  verdict:
+    # The one job that says "tested", and what the release waits for. Without
+    # it a run whose test jobs were all SKIPPED would count as a success.
+    needs: [ reuse, shellcheck, bats, distro, podman, vm, coverage ]
+    if: always()
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Every test passed here, or the same files passed earlier
+        env:
+          # coverage is not in the list: it is advisory, and may fail
+          REUSED: ${{ needs.reuse.outputs.run }}
+          RESULTS: ${{ needs.shellcheck.result }} ${{ needs.bats.result }} ${{ needs.distro.result }} ${{ needs.podman.result }} ${{ needs.vm.result }}
+        run: |
+          echo "reused run: ${REUSED:-none}; results here: $RESULTS"
+          [ -n "$REUSED" ] || [ "$RESULTS" = "success success success success success" ]
+      - uses: actions/checkout@v4
+      - name: Name the files this run proved
+        if: needs.reuse.outputs.run == ''
+        run: |
+          echo "TREE=$(git rev-parse 'HEAD^{tree}')" >> "$GITHUB_ENV"
+          git rev-parse HEAD > "$RUNNER_TEMP/tested"
+      - uses: actions/upload-artifact@v4
+        if: needs.reuse.outputs.run == ''
+        with:
+          name: tested-tree-${{ env.TREE }}
+          path: ${{ runner.temp }}/tested
+          retention-days: 6       # less than the results it points at
+          overwrite: true
+
   matrix-table:
     # ── THE README STATUS TABLE ────────────────────────────────────────────
     # Collects every job's result row and rewrites the block between the
@@ -768,7 +868,7 @@ jobs:
     # The cells are text rather than badge images because a badge carries one
     # bit, and one bit is what already failed here -- two green runs with the
     # rootless phase skipped on all ten legs. See tests/render-matrix.sh.
-    needs: [ shellcheck, bats, distro, vm, coverage ]
+    needs: [ reuse, shellcheck, bats, distro, podman, vm, coverage ]
     # always(), or the table would only ever record runs in which nothing
     # failed -- and a status table that cannot show a failure is decoration.
     # Restricted to pushes on main: a PR must not write to the branch, and the
@@ -777,6 +877,7 @@ jobs:
     runs-on: ubuntu-24.04
     permissions:
       contents: write
+      actions: read
     # Two pushes landing together would otherwise race to commit the same
     # file. Serialise, and do not cancel: the later run has the newer results.
     concurrency:
@@ -791,8 +892,13 @@ jobs:
         with:
           pattern: result-*
           path: results
+          # the run that did the testing, which may not be this one
+          run-id: ${{ needs.reuse.outputs.run || github.run_id }}
+          github-token: ${{ github.token }}
 
       - name: Render the table
+        env:
+          TESTED_RUN: ${{ needs.reuse.outputs.run }}
         run: |
           find results -name '*.tsv' -exec cat {} +
           tests/render-matrix.sh results README.md

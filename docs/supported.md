@@ -30,11 +30,14 @@ ufw-containers platforms      # the matrix, plus where this host sits in it
 | `ubu24-nft` | ubuntu | 24 | 0.36.2 | nf_tables | 29.1.3 | CI legs `bats` nft ×2, and `distro` nft | **supported** |
 | `ubu24-legacy` | ubuntu | 24 | 0.36.2 | legacy | 29.1.3 | CI legs `bats` legacy, and `distro` legacy | **supported** |
 
+Podman is proven on fewer: Debian 12 and 13, Ubuntu 22.04 and 24.04, by the CI legs
+`podman (<base>, <backend>)`. Elsewhere `install` leaves it alone. → [podman.md](podman.md)
+
 Matching is on **distro + major version + iptables backend**. ufw and Docker versions are
 recorded but deliberately *not* matched on — they move constantly, and gating on them
 would turn every routine upgrade into a refusal.
 
-**Every one of those rows is re-proven on every push.** A leg runs the whole
+**Every one of those rows is re-proven on every change.** A leg runs the whole
 suite inside that actual distribution, with its own systemd and its own Docker daemon —
 see [testing.md](testing.md#the-distro-matrix--real-distributions-in-containers). The
 range covered is iptables **1.8.2 → 1.8.11**, ufw **0.36 → 0.36.2**, Docker **20.10 →

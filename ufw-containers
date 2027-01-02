@@ -1,10 +1,14 @@
 #!/usr/bin/env bash
 #
-# ufw-containers — make plain `ufw allow/deny` actually govern Docker-published ports.
+# ufw-containers — make plain `ufw allow/deny` actually govern Docker-published ports,
+# and Podman's.
 #
 #   ufw-containers install         wire ufw into Docker's DOCKER-USER chain
 #                              (also enables a boot-time repair service;
 #                               --no-selfheal to skip it)
+#   ufw-containers install --podman-plain-rules
+#                              ...and let plain ufw rules open Podman ports;
+#                              without it, install lists what would open
 #   ufw-containers remove          preview the undo; --force to actually do it
 #   ufw-containers remove --force --include-backups
 #                              ...and delete old backups/rescue snapshots too
@@ -41,7 +45,7 @@
 
 set -uo pipefail
 
-VERSION="2.0.1"
+VERSION="2.1.0"
 
 MARK_BEGIN="# BEGIN UFW-CONTAINERS"
 MARK_END="# END UFW-CONTAINERS"
@@ -60,6 +64,16 @@ OLD_CHAIN=ufw-docker-logging-deny
 MARK_BEGIN_RE='^# BEGIN \(UFW-CONTAINERS\|DOCKER-UFW\)$'
 MARK_END_RE='^# END \(UFW-CONTAINERS\|DOCKER-UFW\)$'
 has_stanza() { grep -q "$MARK_BEGIN_RE" "$1" 2>/dev/null; }
+
+# ── Podman's own block ─────────────────────────────────────────────────────
+# Separate markers, so either engine's half can come and go without the other.
+# Each block declares every chain it uses except ufw-after-forward, which ufw's
+# own after.rules declares: losing one block must never stop the other loading.
+PODMAN_BEGIN="# BEGIN UFW-CONTAINERS-PODMAN"
+PODMAN_END="# END UFW-CONTAINERS-PODMAN"
+PODMAN_CHAIN=ufw-containers-podman
+has_podman_stanza() { grep -qx "$PODMAN_BEGIN" "$1" 2>/dev/null; }
+strip_podman_stanza() { sed -i "/^$PODMAN_BEGIN\$/,/^$PODMAN_END\$/d" "$1" 2>/dev/null; }
 
 # ── where ufw keeps its files ──────────────────────────────────────────────
 # Debian defaults, overridden by whatever this ufw was actually packaged with.
@@ -606,8 +620,33 @@ require_root() { [ "$(id -u)" -eq 0 ] || die "must run as root (try: sudo $0 $*)
 # it. Checked up front and named plainly, because the alternative is worse than
 # a failure: the docker calls return empty and `status` concludes "is the ucrm
 # container running?", blaming the container for a permissions problem.
-require_docker() {
-    command -v docker >/dev/null 2>&1 || die "docker is not installed, or not on PATH"
+# Which engines are here. Podman is only asked as root: an ordinary user's
+# `podman` answers about that user's own rootless containers, not the host's.
+HAVE_DOCKER=0
+HAVE_PODMAN=0
+detect_engines() {
+    HAVE_DOCKER=0; HAVE_PODMAN=0
+    # The `podman-docker` package installs a `docker` command that IS podman.
+    # `type -P`, not `command -v`: install asks twice, and the second time
+    # `command -v` would find the stand-in function below.
+    unset -f docker
+    if type -P docker >/dev/null \
+       && ! docker --version 2>/dev/null | grep -i podman >/dev/null; then
+        HAVE_DOCKER=1
+    else
+        docker() { return 1; }   # every docker query below then comes back empty
+    fi
+    [ "$(id -u)" -eq 0 ] && command -v podman >/dev/null 2>&1 && HAVE_PODMAN=1
+    PODMAN_NETS="$(query_podman_networks)"
+    return 0
+}
+
+require_engine() {   # $1 = subcommand, for the hint
+    detect_engines
+    if [ "$HAVE_DOCKER" -eq 0 ]; then
+        command -v podman >/dev/null 2>&1 || die "neither docker nor podman is installed, or not on PATH"
+        return 0
+    fi
     docker info >/dev/null 2>&1 && return 0
 
     [ "$(id -u)" -eq 0 ] && die "cannot talk to the Docker daemon even as root — is it running?"
@@ -659,8 +698,8 @@ SELFHEAL_UNIT=/etc/systemd/system/ufw-containers-selfheal.service
 install_selfheal() {
     cat > "$SELFHEAL_UNIT" <<'UNIT'
 [Unit]
-Description=Repair ufw if it came up half-built (ufw + Docker integration)
-After=ufw.service docker.service
+Description=Repair ufw if it came up half-built (ufw + container integration)
+After=ufw.service docker.service podman-restart.service
 Wants=ufw.service
 
 [Service]
@@ -912,6 +951,10 @@ ufw_default_incoming() {
         | sed -n 's/^Default: *\([a-z]*\) (incoming).*/\1/p' | head -1
 }
 
+ufw_default_routed() {
+    ufw status verbose 2>/dev/null \
+        | sed -n 's/^Default:.*, *\([a-z]*\) (routed).*/\1/p' | head -1
+}
 ufw_logging_on() {
     ufw status verbose 2>/dev/null | grep -qiE '^Logging: +on' 
 }
@@ -986,6 +1029,186 @@ report_v6_proxied() {
     st proxied-v6 "$level" "$head" "$list$tail"
 }
 
+# ── what Podman has ────────────────────────────────────────────────────────
+# Parses `podman network inspect`, whose JSON has two shapes: netavark's, and
+# the CNI config file Podman 3 prints as it is. Python, because ufw needs it
+# anyway and jq is not installed by default.
+#
+# Asked ONCE per command, by detect_engines: install alone needs the answer ten
+# times, and Podman 3 takes long enough over each to add minutes to a CI run.
+PODMAN_NETS=""
+podman_networks() { [ -z "$PODMAN_NETS" ] || printf '%s\n' "$PODMAN_NETS"; }
+query_podman_networks() {   # name|driver|subnet, one line per subnet
+    [ "$HAVE_PODMAN" -eq 1 ] || return 0
+    local names py
+    names="$(podman network ls -q 2>/dev/null)"
+    [ -n "$names" ] || return 0
+    py="$(ufw_python)" || py=python3
+    # shellcheck disable=SC2086  # one argument per network name
+    podman network inspect $names 2>/dev/null | "${py:-python3}" -c '
+import json, sys
+try: nets = json.load(sys.stdin)
+except ValueError: sys.exit(0)
+for n in nets:
+    if "plugins" in n:
+        plug = (n["plugins"] or [{}])[0]
+        driver = plug.get("type", "?")
+        ranges = (plug.get("ipam") or {}).get("ranges") or []
+        subs = [r.get("subnet") for group in ranges for r in group]
+    else:
+        driver = n.get("driver", "?")
+        subs = [x.get("subnet") for x in n.get("subnets") or []]
+    for sub in subs or [""]:
+        print("%s|%s|%s" % (n.get("name", "?"), driver, sub or ""))
+'
+}
+
+# Bridge networks only, for the reason given at subnets().
+podman_subnets() {   # $1 = 4|6
+    podman_networks | awk -F'|' -v fam="$1" \
+        '$2 == "bridge" && $3 != "" && ((fam == 6) == ($3 ~ /:/)) { print $3 }' | sort -u
+}
+
+# The FORWARD chain this Podman adds: "<chain>|<comment on its jump>".
+# Podman looks for exactly this jump and adds its own, ABOVE everything, only
+# if it is missing. nftables Podman uses neither; the spare chain stays empty.
+podman_forward_chain() {
+    local be
+    be="$(podman info --format '{{.Host.NetworkBackend}}' 2>/dev/null)" || be=""
+    case "$be" in
+        netavark) echo "NETAVARK_FORWARD|netavark firewall plugin rules" ;;
+        *)        echo "CNI-FORWARD|CNI firewall plugin rules" ;;   # Podman 3 has no such field
+    esac
+}
+
+# Where Podman support has been proven, as host_matrix_key() prints it. Apart
+# from the platform matrix, which is about Docker: a Docker host must not stop
+# being supported because somebody installed Podman on it.
+podman_proven() {
+    case "$(host_matrix_key)" in
+        'debian|12|'*|'debian|13|'*|'ubuntu|22|'*|'ubuntu|24|'*) return 0 ;;
+    esac
+    return 1
+}
+
+# name|published|container port|proto for running rootful containers. A pod's
+# ports belong to its infra container, which `podman ps` does not list.
+podman_ports() {
+    [ "$HAVE_PODMAN" -eq 1 ] || return 0
+    { podman ps -q 2>/dev/null
+      podman pod ps -q 2>/dev/null | while read -r pod; do
+          podman pod inspect "$pod" --format '{{.InfraContainerID}}' 2>/dev/null
+      done; } | while read -r c; do
+        [ -n "$c" ] || continue
+        podman inspect "$c" --format \
+            '{{$n := .Name}}{{range $p, $conf := .NetworkSettings.Ports}}{{if $conf}}{{$n}}|{{(index $conf 0).HostPort}}|{{$p}}
+{{end}}{{end}}' 2>/dev/null
+    done | awk -F'[|/]' 'NF == 4 && $2 != "" { print $1 "|" $2 "|" $3 "|" $4 }' | sort -u
+}
+
+# Podman ports that an EXISTING plain ufw rule would open once plain rules
+# apply to Podman: name|published|port|proto|the rule. Errs towards listing: an
+# earlier deny or a narrow source is not weighed, the rule is shown instead.
+podman_would_open() {
+    local ports; ports="$(podman_ports)"
+    [ -n "$ports" ] || return 0
+    iptables -S ufw-user-input 2>/dev/null | awk -v ports="$ports" '
+        function covers(list, want,    n, i, a, b) {
+            n = split(list, a, ",")
+            for (i = 1; i <= n; i++) {
+                if (split(a[i], b, ":") == 2) { if (want+0 >= b[1]+0 && want+0 <= b[2]+0) return 1 }
+                else if (a[i] == want) return 1
+            }
+            return 0
+        }
+        BEGIN { np = split(ports, P, "\n") }
+        /^-A/ && / -j (ACCEPT|ufw-user-limit-accept)/ {
+            proto = ""; dports = ""
+            for (i = 1; i < NF; i++) {
+                if ($i == "-p") proto = $(i+1)
+                if ($i == "--dport" || $i == "--dports") dports = $(i+1)
+            }
+            if (proto == "6") proto = "tcp"
+            if (proto == "17") proto = "udp"
+            for (i = 1; i <= np; i++) {
+                split(P[i], f, "|")
+                if (proto != "" && proto != "all" && proto != f[4]) continue
+                if (dports != "" && !covers(dports, f[3])) continue
+                if (!(P[i] in seen)) { seen[P[i]] = 1; print P[i] "|" $0 }
+            }
+        }'
+}
+
+# Ports rootless Podman publishes: port/proto|user. Ordinary listeners on the
+# host, so ufw's INPUT rules govern them and nothing here does.
+podman_rootless_ports() {
+    ss -Hltunp 2>/dev/null \
+        | sed -nE 's/^(tcp|udp) .* ([^ ]+):([0-9]+) +[^ ]+ +users:\(\("(rootlessport|slirp4netns|pasta|passt|exe)[^"]*",pid=([0-9]+).*/\3\/\1 \5 \2 \4/p' \
+        | while read -r port pid addr prog; do
+            # Podman 3's rootlessport runs as /proc/self/exe and is called just that.
+            if [ "$prog" = exe ]; then
+                case "$(proxy_args "$pid")" in *rootlessport*) ;; *) continue ;; esac
+            fi
+            case "$addr" in 127.*|'[::1]') continue ;; esac
+            printf '%s|%s\n' "$port" "$(ps -o user:32= -p "$pid" 2>/dev/null | tr -d ' ')"
+        done | sort -u
+}
+
+# What this run of install wires for Podman. Set by plan_podman.
+PODMAN_WIRE=0    # write the block at all
+PODMAN_PLAIN=0   # plain `ufw allow|deny` applies to Podman, not only `ufw route`
+podman_plain_confirmed() { grep -qx '# podman-plain-rules: yes' "$AFTER4" 2>/dev/null; }
+
+podman_stanza() {   # $1 = 4|6
+    local fam="$1" p=ufw nets fwd
+    [ "$PODMAN_WIRE" -eq 1 ] || return 1
+    [ "$fam" = 6 ] && p=ufw6
+    nets="$(podman_subnets "$fam")"
+    [ -n "$nets" ] || return 1
+    printf '%s\n' "$PODMAN_BEGIN"
+    printf '%s\n' "# Managed by ufw-containers $VERSION. Do not edit; re-run 'install'."
+    [ -n "$UNSUP_MARK" ] && printf '%s %s\n' "$MARK_UNSUP" "$UNSUP_MARK"
+    if [ "$PODMAN_PLAIN" -eq 1 ]; then echo "# podman-plain-rules: yes"
+    else echo "# podman-plain-rules: no"; fi
+    if [ "$HAVE_DOCKER" -eq 1 ]; then
+        # before.init reads this line and keeps Podman's jump below DOCKER-USER.
+        fwd="$(podman_forward_chain)"
+        echo "# podman-forward-chain: $fwd"
+    fi
+    echo "*filter"
+    echo ":$p-user-input - [0:0]"
+    echo ":$p-user-forward - [0:0]"
+    echo ":$PODMAN_CHAIN - [0:0]"
+    echo "# Podman to Podman is Podman's business."
+    printf '%s\n' "$nets" | while read -r n; do echo "-A $PODMAN_CHAIN -s $n -j RETURN"; done
+    echo "-A $PODMAN_CHAIN -j $p-user-forward"
+    if [ "$PODMAN_PLAIN" -eq 1 ]; then
+        echo "-A $PODMAN_CHAIN -j $p-user-input"
+    else
+        echo "# Plain ufw rules do not apply until 'install --podman-plain-rules'."
+    fi
+    ufw_logging_on && printf -- '-A %s -m limit --limit 3/min --limit-burst 10 -j LOG --log-prefix "[UFW CONTAINER BLOCK] "\n' "$PODMAN_CHAIN"
+    echo "-A $PODMAN_CHAIN -j DROP"
+    echo "# Reached when nothing accepted the packet earlier, with or without Docker."
+    printf '%s\n' "$nets" | while read -r n; do echo "-A $p-after-forward -d $n -j $PODMAN_CHAIN"; done
+    echo "COMMIT"
+    printf '%s\n' "$PODMAN_END"
+}
+
+podman_stanza_subnets() {   # $1 = rules file
+    sed -n "/^$PODMAN_BEGIN\$/,/^$PODMAN_END\$/p" "$1" 2>/dev/null \
+        | awk '$2 ~ /-after-forward$/ && $3 == "-d" { print $4 }' | sort -u
+}
+
+# Is Podman's jump above DOCKER-USER? Then Podman's "accept everything from
+# here" is consulted first, and its containers reach Docker's without a rule.
+podman_above_docker() {   # $1 = iptables|ip6tables
+    "$1" -S FORWARD 2>/dev/null | awk '
+        /-j (NETAVARK_FORWARD|CNI-FORWARD)$/ && !d { p = 1 }
+        /-j DOCKER-USER$/ { d = 1 }
+        END { exit !(p && d) }'
+}
+
 stanza() {   # $1 = 4|6
     local fam="$1" chain fchain nets
     if [ "$fam" = "6" ]; then
@@ -1006,6 +1229,16 @@ stanza() {   # $1 = 4|6
     printf ':%s - [0:0]\n' "$fchain"
     printf ':ufw-containers-logging-deny - [0:0]\n'
     printf ':DOCKER-USER - [0:0]\n'
+    # Podman first, above the exemption for Docker's own subnets, or a Docker
+    # container reaches every Podman one. The chain is filled by Podman's block
+    # further down the file; if that is gone, this is a jump to an empty chain.
+    local pnets=""
+    [ "$PODMAN_WIRE" -eq 1 ] && pnets="$(podman_subnets "$fam")"
+    if [ -n "$pnets" ]; then
+        printf ':%s - [0:0]\n' "$PODMAN_CHAIN"
+        printf -- '-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n'
+        printf '%s\n' "$pnets" | while read -r s; do printf -- '-A DOCKER-USER -d %s -j %s\n' "$s" "$PODMAN_CHAIN"; done
+    fi
     printf '%s\n' "# Container-originated traffic is Docker's business."
     printf '%s\n' "$nets" | while read -r s; do [ -n "$s" ] && printf -- '-A DOCKER-USER -s %s -j RETURN\n' "$s"; done
     printf -- '-A DOCKER-USER -m conntrack --ctstate RELATED,ESTABLISHED -j RETURN\n'
@@ -1077,6 +1310,7 @@ validate_stanza() {   # $1 = 4|6 ; stanza text on stdin
 # is neither allowed by ufw nor dropped by us.
 stanza_subnets() {   # $1 = rules file
     sed -n "/$MARK_BEGIN_RE/,/$MARK_END_RE/p" "$1" 2>/dev/null \
+        | grep -v -- "-j $PODMAN_CHAIN" \
         | grep -oE -- '-A DOCKER-USER -d [0-9a-fA-F:./]+' \
         | awk '{print $4}' | sort -u
 }
@@ -1178,8 +1412,39 @@ flush_docker_user() {
         "$ipt" -A DOCKER-USER -j RETURN 2>/dev/null || true
     done
 }
+# The same release for Podman's chain, which jumps to ufw's chains too.
+flush_podman() {
+    for ipt in iptables ip6tables; do
+        command -v "$ipt" >/dev/null 2>&1 || continue
+        "$ipt" -F ufw-containers-podman 2>/dev/null || true
+    done
+}
+# With both engines, Podman's FORWARD jump must stay BELOW DOCKER-USER: it
+# accepts everything a Podman container sends. Podman puts it at the very top,
+# but only if it is missing, so make it here first. Never in after.rules, where
+# declaring the chain would empty it of Podman's own rules on every reload.
+order_podman() {
+    want="$(sed -n 's/^# podman-forward-chain: //p' "$(dirname "$0")/after.rules" 2>/dev/null | head -n 1)"
+    [ -n "$want" ] || return 0
+    chain="${want%%|*}"; comment="${want#*|}"
+    for ipt in iptables ip6tables; do
+        command -v "$ipt" >/dev/null 2>&1 || continue
+        "$ipt" -N "$chain" 2>/dev/null || true
+        "$ipt" -C FORWARD -m comment --comment "$comment" -j "$chain" 2>/dev/null \
+            || "$ipt" -A FORWARD -m comment --comment "$comment" -j "$chain" 2>/dev/null || true
+        # Already above, from before this was installed: move DOCKER-USER to the
+        # top, as Docker does at each start. Add first, then delete the old one.
+        pos="$("$ipt" -S FORWARD 2>/dev/null | awk -v c="$chain" '
+            /^-A/ { n++ } $NF == c && !p { p = n } $NF == "DOCKER-USER" && !d { d = n }
+            END { if (p && d && p < d) print d + 1 }')" || pos=""
+        if [ -n "$pos" ]; then
+            "$ipt" -I FORWARD 1 -j DOCKER-USER 2>/dev/null && "$ipt" -D FORWARD "$pos" 2>/dev/null || true
+        fi
+    done
+}
 case "$1" in
-    start|stop|flush-all) flush_docker_user ;;
+    start) flush_docker_user; flush_podman; order_podman ;;
+    stop|flush-all) flush_docker_user; flush_podman ;;
     status) ;;
     *) echo "'$1' not supported" >&2; exit 1 ;;
 esac
@@ -1188,19 +1453,78 @@ INIT
     chmod 0750 "$f"
 }
 
+# False only for an operator's own hook that lacks the Podman part. Any other
+# hook is replaced by ours, or refused by install_hook for its own reasons.
+hook_handles_podman() {
+    [ "$(hook_kind)" != merged ] || grep -qE '^[^#]*-F ufw-containers-podman' "$BEFORE_INIT"
+}
+
+# Decide what install does about Podman, and say so. Plain ufw rules are never
+# switched on for Podman without being asked for: a rule written for a host
+# service would open a Podman port that is closed today.
+plan_podman() {   # $1 = wanted  $2 = plain rules: 1, 0 or "" (keep)  $3 = forced
+    PODMAN_WIRE=0; PODMAN_PLAIN=0
+    [ "$HAVE_PODMAN" -eq 1 ] || return 0
+    if [ "$1" -eq 0 ]; then say "Podman: left alone (--no-podman)"; return 0; fi
+    if ! podman_proven && [ "$3" -eq 0 ]; then
+        warn "Podman is here, but this tool has not been proven with it on this platform"
+        warn "($(host_matrix_key)), so it is left alone. --unsupported --force wires it anyway."
+        return 0
+    fi
+    # The operator's own before.init, without the Podman part. Wiring Podman
+    # would leave `ufw reload` half-built; refusing would stop a Docker host
+    # from upgrading because somebody installed Podman on it. So do neither.
+    if ! hook_handles_podman; then
+        warn "Podman is here, but $BEFORE_INIT is your own and does not handle it,"
+        warn "so Podman is left alone. To wire it, copy flush_podman and order_podman, and"
+        warn "the calls to them, from the hook in this tool:  grep -n '_podman' $0"
+        return 0
+    fi
+    PODMAN_WIRE=1
+    case "$2" in
+        1|0) PODMAN_PLAIN="$2" ;;
+        *) if podman_plain_confirmed; then PODMAN_PLAIN=1; fi ;;
+    esac
+    say "Podman subnets: $( { podman_subnets 4; podman_subnets 6; } | tr '\n' ' ')"
+    if [ "$(ufw_default_routed)" = allow ]; then
+        warn "ufw's default ROUTED policy is allow, so Podman's published ports are open now."
+        warn "After this install they are closed unless a ufw rule allows them."
+    fi
+    if podman_plain_confirmed && [ "$PODMAN_PLAIN" -eq 1 ]; then return 0; fi
+    local open; open="$(podman_would_open)"
+    head_ "plain ufw rules and Podman"
+    if [ -n "$open" ]; then
+        warn "existing rules that open these Podman ports once plain rules apply to them:"
+        printf '%s\n' "$open" | awk -F'|' '{ printf "      %s: published %s, container port %s/%s\n          %s\n", $1, $2, $3, $4, $5 }'
+    else
+        say "no running Podman container's published port would be opened by a rule you have now."
+    fi
+    say "the same goes for containers started later: a plain 'ufw allow' opens that"
+    say "CONTAINER port on every one of them, as it does for Docker."
+    if [ "$PODMAN_PLAIN" -eq 1 ]; then
+        ok "plain ufw rules WILL apply to Podman (--podman-plain-rules)"
+    else
+        say "NOT switched on: only 'ufw route' rules open Podman ports. To confirm, run:"
+        say "    sudo ufw-containers install --podman-plain-rules"
+    fi
+}
+
 cmd_install() {
     require_root install
-    require_docker install
+    require_engine install
     require_readable
     command -v ufw >/dev/null || die "ufw is not installed"
 
-    local selfheal=1 dry=0 unsup=0 force=0
+    local selfheal=1 dry=0 unsup=0 force=0 use_podman=1 plain=""
     while [ $# -gt 0 ]; do
         case "$1" in
             --no-selfheal) selfheal=0 ;;
             --dry-run|-n) dry=1 ;;
             --unsupported) unsup=1 ;;
             --force) force=1 ;;
+            --no-podman) use_podman=0 ;;
+            --podman-plain-rules) plain=1 ;;
+            --no-podman-plain-rules) plain=0 ;;
             *) die "unknown option: $1" ;;
         esac
         shift
@@ -1264,11 +1588,15 @@ cmd_install() {
         audit "install on a default-ALLOW-incoming host; container traffic becomes default-deny"
     fi
 
+    plan_podman "$use_podman" "$plain" "$((unsup * force))"
+
     local v4 v6 wrote=0
     v4="$(subnets 4)"; v6="$(subnets 6)"
+    if [ "$HAVE_DOCKER" -eq 1 ]; then
     say "IPv4 Docker subnets: $(echo "$v4" | tr '\n' ' ')"
     say "IPv6 Docker subnets: $(echo "$v6" | tr '\n' ' ')${v6:+}"
     [ -z "$v6" ] && say "  (none — Docker IPv6 is off; the v6 stanza is skipped)"
+    fi
 
     # Write the v6 stanza anyway when ufw has IPV6=no -- it costs nothing and
     # becomes live the moment someone flips the switch -- but say plainly that
@@ -1303,12 +1631,31 @@ cmd_install() {
         ok "IPv6 stanza parses (ip6tables-restore --test)"
     fi
 
+    # Podman's blocks. ufw-after-forward is declared for the parse only: in the
+    # file it is ufw's own, and declaring it there would empty it.
+    local p4="" p6="" fam text ipt
+    for fam in 4 6; do
+        [ "$fam" = 6 ] && [ ! -f "$AFTER6" ] && continue
+        text="$(podman_stanza "$fam")" || continue
+        if ! verr="$(printf '%s\n' "$text" \
+                | sed "s/^\*filter\$/*filter\n:ufw-after-forward - [0:0]\n:ufw6-after-forward - [0:0]/" \
+                | validate_stanza "$fam")"; then
+            bad "the generated IPv$fam Podman stanza does NOT parse — refusing to write it"
+            printf '%s\n' "$verr" | sed 's/^/      /'
+            die "nothing was changed"
+        fi
+        ok "IPv$fam Podman stanza parses"
+        if [ "$fam" = 4 ]; then p4="$text"; else p6="$text"; fi
+    done
+
     if [ "$dry" -eq 1 ]; then
-        head_ "would append to $AFTER4"
-        printf '%s\n' "$s4" | sed 's/^/      /'
-        if [ -n "$s6" ]; then
+        if [ -n "$s4$p4" ]; then
+            head_ "would append to $AFTER4"
+            printf '%s\n' "$s4" "$p4" | sed '/^$/d; s/^/      /'
+        fi
+        if [ -n "$s6$p6" ]; then
             head_ "would append to $AFTER6"
-            printf '%s\n' "$s6" | sed 's/^/      /'
+            printf '%s\n' "$s6" "$p6" | sed '/^$/d; s/^/      /'
         fi
         head_ "would also"
         case "$(hook_kind)" in
@@ -1333,13 +1680,15 @@ cmd_install() {
         return 0
     fi
 
+    [ -n "$s4$p4$p6" ] || die "no Docker or Podman subnets found — nothing to wire"
+
     audit "install starting (version $VERSION, v4='$(echo "$v4" | tr '\n' ' ')')"
 
     install_hook || die "cannot proceed without the before.init hook — see above"
     ok "before.init hook installed (required for reload safety)"
 
     cp -a $AFTER4  "$AFTER4.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
-    strip_stanza $AFTER4
+    strip_stanza $AFTER4; strip_podman_stanza "$AFTER4"
     if [ -n "$s4" ]; then
         printf '%s\n' "$s4" >> $AFTER4
         ok "IPv4 stanza written to after.rules"; wrote=1
@@ -1358,7 +1707,20 @@ cmd_install() {
         ok "old IPv6 stanza removed (Docker has no IPv6 networks)"
     fi
 
-    [ "$wrote" -eq 1 ] || die "no Docker subnets found — nothing to wire"
+    if [ -n "$p4" ]; then
+        printf '%s\n' "$p4" >> "$AFTER4"
+        ok "IPv4 Podman stanza written to after.rules"; wrote=1
+    fi
+    if [ -n "$p6" ] || has_podman_stanza "$AFTER6"; then
+        [ -n "$s6" ] || cp -a "$AFTER6" "$AFTER6.ufw-containers-bak-$(date +%Y%m%d%H%M%S)"
+        strip_podman_stanza "$AFTER6"
+        if [ -n "$p6" ]; then
+            printf '%s\n' "$p6" >> "$AFTER6"
+            ok "IPv6 Podman stanza written to after6.rules"; wrote=1
+        fi
+    fi
+
+    [ "$wrote" -eq 1 ] || die "no subnets found — nothing to wire"
 
     prune_backups $AFTER4.ufw-containers-bak-
     prune_backups $AFTER6.ufw-containers-bak-
@@ -1376,6 +1738,10 @@ cmd_install() {
     fi
 
     head_ "applying"
+    # The live chain of an EARLIER install still jumps to ufw's chains, which
+    # stops ufw rebuilding them. Our hook empties it, but the hook here may now
+    # be the operator's own, from after Podman was wired. The reload refills it.
+    for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
     if ! ufw reload 2>&1 | sed 's/^/  /'; then
         : # ufw's exit code is unreliable through the pipe; the health check below decides
     fi
@@ -1395,8 +1761,9 @@ cmd_install() {
     if [ "$bad_state" -eq 1 ]; then
         audit "install FAILED verification — rolling the stanza back out"
         bad "the firewall is NOT healthy after applying — rolling back"
-        strip_stanza $AFTER4
-        strip_stanza $AFTER6
+        strip_stanza $AFTER4; strip_podman_stanza "$AFTER4"
+        strip_stanza $AFTER6; strip_podman_stanza "$AFTER6"
+        for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
         ufw reload >/dev/null 2>&1
         if ufw status 2>/dev/null | grep -q 'Status: active'; then
             ok "rolled back; ufw is active again with your rules"
@@ -1423,7 +1790,7 @@ restore_hook_backup() {
 cmd_remove() {
     require_root remove
     audit "remove invoked ($*)"
-    require_docker remove
+    require_engine remove
     require_readable
 
     local force=0 wipe=0 purge=0
@@ -1453,6 +1820,7 @@ cmd_remove() {
     # printing them unchanged.
     say "WOULD REMOVE:"
     say "  - the UFW-CONTAINERS stanza from after.rules / after6.rules"
+    has_podman_stanza "$AFTER4" && say "  - the Podman stanza beside it"
     if [ "$(hook_kind)" = ours ]; then
         say "  - our before.init hook (the original is restored if there was one)"
     fi
@@ -1513,6 +1881,7 @@ cmd_remove() {
 
     strip_stanza $AFTER4  && ok "IPv4 stanza removed"
     strip_stanza $AFTER6 && ok "IPv6 stanza removed"
+    strip_podman_stanza "$AFTER4"; strip_podman_stanza "$AFTER6"
     # Restore the original if we have one; otherwise still strip OUR hook rather
     # than leaving it behind. Relying on a backup existing meant that on a host
     # with no original before.init, our hook survived `remove` uninvited.
@@ -1534,7 +1903,15 @@ cmd_remove() {
         "$ipt" -F DOCKER-USER 2>/dev/null; "$ipt" -A DOCKER-USER -j RETURN 2>/dev/null
     done
     ok "DOCKER-USER reset to stock"
+    # Before the reload: our hook is gone, and this chain would hold ufw's.
+    for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
     ufw reload 2>&1 | sed 's/^/  /'
+    # And our own chains, which ufw does not know about and would leave behind.
+    for ipt in iptables ip6tables; do
+        "$ipt" -X "$PODMAN_CHAIN" 2>/dev/null
+        "$ipt" -F ufw-containers-logging-deny 2>/dev/null
+        "$ipt" -X ufw-containers-logging-deny 2>/dev/null
+    done
     cmd_status || true
 
     if [ "$wipe" -eq 1 ]; then
@@ -1602,6 +1979,16 @@ cmd_selfheal() {
         repaired=1
     fi
 
+    # 2b. The same for Podman's half: its chain empty, or its jump back above
+    #     DOCKER-USER. The hook puts both right during a reload.
+    if has_podman_stanza "$AFTER4" \
+       && { ! iptables -S "$PODMAN_CHAIN" 2>/dev/null | grep -- '-j DROP' >/dev/null \
+            || podman_above_docker iptables; }; then
+        logger -t ufw-containers-selfheal "Podman's rules are missing or out of order - reloading ufw"
+        ufw reload >>/var/log/ufw-containers-selfheal.log 2>&1
+        repaired=1
+    fi
+
     # 3. UNWIRED, for any reason. This used to be gated on `repaired -eq 1`,
     #    on the assumption that the only way to lose the stanza was a rescue
     #    having just stripped it. It is not: `after.rules` is a dpkg CONFFILE,
@@ -1616,6 +2003,11 @@ cmd_selfheal() {
     #    Deliberately NOT auto-reinstalling: if the stanza is what broke ufw,
     #    re-applying it every boot is a loop, and an unfiltered host that says
     #    so beats one that flaps.
+    detect_engines
+    if ! has_stanza "$AFTER4" && [ "$HAVE_DOCKER" -eq 0 ] && has_podman_stanza "$AFTER4"; then
+        [ "$repaired" -eq 0 ] && logger -t ufw-containers-selfheal "ufw healthy at boot (Podman only)"
+        return 0
+    fi
     if ! has_stanza "$AFTER4"; then
         if [ "$repaired" -eq 1 ]; then
             logger -t ufw-containers-selfheal \
@@ -1726,7 +2118,7 @@ host_net_containers() {
 }
 
 cmd_containers() {
-    require_docker containers
+    require_engine containers
     head_ "containers"
     say "target one with:  ufw allow to <ip> port <CONTAINER port>"
     say "note the CONTAINER port, not the published one — see docs/per-container.md"
@@ -1734,6 +2126,12 @@ cmd_containers() {
     printf '  %-26s %-16s %s\n' NAME ADDRESS KIND
     container_rows | sed 's/^/  /'
     say ""
+    if [ "$HAVE_PODMAN" -eq 1 ]; then
+        say "Podman (rootful), published ports:"
+        printf '  %-26s %-12s %s\n' NAME PUBLISHED CONTAINER
+        podman_ports | awk -F'|' '{ printf "  %-26s %-12s %s/%s\n", $1, $2, $3, $4 }'
+        say ""
+    fi
     say "'dynamic' addresses change when the container is recreated, and a rule"
     say "written against one will then match nothing. Pin with Docker IPAM."
 
@@ -1844,8 +2242,97 @@ render_json() {   # $1 = overall rc
 ST_INSTALLED=0
 ST_UNSUP=""
 
+# Podman's half of `status`. Returns 1 for a fault.
+status_podman() {
+    local bad=0 list want have drift
+    command -v podman >/dev/null 2>&1 || return 0
+    if [ "$HAVE_PODMAN" -eq 0 ]; then
+        st podman info "Podman is installed; run status with sudo to check it"
+        return 0
+    fi
+
+    if ! has_podman_stanza "$AFTER4"; then
+        if [ "$HAVE_DOCKER" -eq 1 ]; then
+            st podman warn "Podman is installed and NOT wired — its containers and Docker's can reach each other with no ufw rule" \
+                "    sudo ufw-containers install"
+        else
+            st podman info "Podman is installed and NOT wired: only 'ufw route' rules affect its ports"
+        fi
+    else
+        if iptables -S "$PODMAN_CHAIN" 2>/dev/null | grep -- '-j DROP' >/dev/null \
+           && iptables -S ufw-after-forward 2>/dev/null | grep -- "-j $PODMAN_CHAIN" >/dev/null; then
+            st podman ok "Podman wired"
+        else
+            st podman bad "Podman's stanza is present but NOT live — run 'ufw reload' or 'install'"; bad=1
+        fi
+        if podman_plain_confirmed; then
+            st podman-plain-rules ok "plain ufw rules apply to Podman, by CONTAINER port"
+        else
+            st podman-plain-rules info "only 'ufw route' rules open Podman ports ('install --podman-plain-rules' adds plain ones)"
+        fi
+        if [ "$HAVE_DOCKER" -eq 1 ]; then
+            if podman_above_docker iptables || podman_above_docker ip6tables; then
+                st podman-order bad "Podman's FORWARD jump is ABOVE DOCKER-USER — Podman containers reach Docker's with no ufw rule" \
+                    "    sudo ufw reload"
+                bad=1
+            elif ! iptables -S DOCKER-USER 2>/dev/null | grep -- "-j $PODMAN_CHAIN" >/dev/null; then
+                st podman-order bad "Docker containers can reach Podman's with no ufw rule — re-run install"; bad=1
+            else
+                st podman-order ok "Docker and Podman containers reach each other only by ufw rule"
+            fi
+        fi
+        want="$( { podman_subnets 4; podman_subnets 6; } | sort -u)"
+        have="$( { podman_stanza_subnets "$AFTER4"; podman_stanza_subnets "$AFTER6"; } | sort -u)"
+        drift="$(comm -23 <(printf '%s\n' "$want") <(printf '%s\n' "$have"))"
+        if [ -n "$drift" ]; then
+            st podman-subnet-drift bad "Podman networks the installed stanza does not cover:" \
+                "$(printf '%s\n' "$drift"; echo "Re-run: ufw-containers install")"
+            bad=1
+        else
+            st podman-subnet-drift ok "all Podman subnets are covered"
+        fi
+        ! ufw_ipv6_enabled || ! has_podman_stanza "$AFTER6" \
+            || ip6tables -S "$PODMAN_CHAIN" 2>/dev/null | grep -- '-j DROP' >/dev/null \
+            || { st podman-v6 bad "Podman's IPv6 stanza is present but NOT live — run 'ufw reload'"; bad=1; }
+    fi
+
+    # Podman's iptables rules accept what its containers send. Its nftables
+    # rules cannot: a separate table does not override ufw's drop.
+    if [ "$(ufw_default_routed)" != allow ] && nft list table inet netavark >/dev/null 2>&1; then
+        list="$(podman_outbound_blocked)"
+        [ -n "$list" ] && st podman-outbound warn \
+            "ufw blocks Podman containers from reaching the outside (this Podman uses nftables):" "$list"
+    fi
+
+    list="$(podman_networks | awk -F'|' '$2 != "bridge" { printf "    %s  %s  %s\n", $1, $2, $3 }')"
+    [ -n "$list" ] && st podman-nonbridge warn \
+        "Podman network(s) this tool does NOT govern — their traffic does not pass this host's firewall:" "$list"
+
+    list="$(podman_rootless_ports)"
+    [ -n "$list" ] && st podman-rootless info "ports published by rootless Podman — not governed here:" \
+        "$(printf '%s\n' "$list" | awk -F'|' '{ printf "    %s  (%s)\n", $1, $2 }')
+    Plain 'ufw allow|deny <port>' governs these, by the PUBLISHED port, and
+    ufw's default incoming policy applies to them."
+    return $bad
+}
+
+# The rule that lets each Podman bridge out, where there is none yet. Names the
+# outgoing interface, so it does not open the way to Docker's containers too.
+podman_outbound_blocked() {
+    local wan br sub rules
+    wan="$(ip -4 route show default 2>/dev/null | sed -nE 's/.* dev ([^ ]+).*/\1/p' | head -1)"
+    [ -n "$wan" ] || return 0
+    rules="$(iptables -S ufw-user-forward 2>/dev/null)"
+    podman_subnets 4 | while read -r sub; do
+        br="$(ip -4 route show "$sub" 2>/dev/null | sed -nE 's/.* dev ([^ ]+).*/\1/p' | head -1)"
+        [ -n "$br" ] || continue      # no container running on it
+        case "$rules" in *"-i $br "*"-j ACCEPT"*|*"-s $sub "*"-j ACCEPT"*) continue ;; esac
+        printf '    sudo ufw route allow in on %s out on %s\n' "$br" "$wan"
+    done
+}
+
 cmd_status() {
-    require_docker status
+    require_engine status
     require_readable
 
     local show_rules=0 as_json=0 show_counters=0
@@ -1923,10 +2410,10 @@ cmd_status() {
     # install, or straight after remove. Reporting the absent hook as a fault
     # there made `remove` exit non-zero, which is wrong and made the tool look
     # broken when it had just done exactly what was asked.
-    has_stanza "$AFTER4" && ST_INSTALLED=1
+    { has_stanza "$AFTER4" || has_podman_stanza "$AFTER4"; } && ST_INSTALLED=1
 
     if [ "$ST_INSTALLED" -eq 0 ]; then
-        st installed info "ufw-containers: NOT installed (ufw rules do not affect Docker ports)"
+        st installed info "ufw-containers: NOT installed (ufw rules do not affect container ports)"
         if [ "$as_json" -eq 1 ]; then render_json "$rc"; else head_ "ufw-containers status"; render_text; fi
         return $rc
     fi
@@ -2018,6 +2505,7 @@ cmd_status() {
             || st logging info "logging off, matching ufw (blocked container traffic is silent)"
     fi
 
+    if [ "$HAVE_DOCKER" -eq 1 ]; then
     local jf; jf=$(iptables -S DOCKER-USER 2>/dev/null | grep -c 'ufw-user-forward') || true
     [ "${jf:-0}" -gt 0 ] && st route-rules ok "\`ufw route\` rules are honoured ($jf jumps into ufw-user-forward)" \
         || st route-rules warn "\`ufw route\` rules are NOT honoured — re-run install"
@@ -2052,6 +2540,8 @@ cmd_status() {
     stale="$(comm -13 <(printf '%s\n' "$want") <(printf '%s\n' "$have") 2>/dev/null | grep -v ':' || true)"
     [ -n "$stale" ] && st subnet-stale warn \
         "stanza covers subnets Docker no longer has (harmless): $(echo "$stale" | tr '\n' ' ')"
+
+    fi
 
     # A count only -- the full list floods `status` on a host with many
     # containers (15 on the development box). `ufw-containers containers` lists them.
@@ -2149,6 +2639,9 @@ against uptime."
         st _hdrc2 head "wiring"
     fi
 
+    status_podman || rc=1
+
+    if [ "$HAVE_DOCKER" -eq 1 ]; then
     local v6nets j6
     v6nets="$(subnets 6)"
     j6=$(ip6tables -S DOCKER-USER 2>/dev/null | grep -c 'ufw6-user-input') || true
@@ -2178,6 +2671,7 @@ against uptime."
         st wired-v6 info "IPv6: Docker has no v6 networks; nothing to wire"
     fi
     report_v6_proxied
+    fi
 
     if [ "$as_json" -eq 1 ]; then
         render_json "$rc"
@@ -2338,8 +2832,8 @@ cmd_rescue() {
     head_ "2. removing the UFW-CONTAINERS stanza"
     for f in $AFTER4 $AFTER6; do
         [ -f "$f" ] || continue
-        if has_stanza "$f"; then
-            strip_stanza "$f"
+        if has_stanza "$f" || has_podman_stanza "$f"; then
+            strip_stanza "$f"; strip_podman_stanza "$f"
             ok "stripped from $f"
         else
             say "not present in $f"
@@ -2358,6 +2852,7 @@ cmd_rescue() {
             "$ipt" -A DOCKER-USER -j RETURN 2>/dev/null
             ok "$ipt: DOCKER-USER reset to a single RETURN"
         fi
+        "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null   # it jumps to ufw's chains as well
     done
 
     # ── 3b. nft fallback ───────────────────────────────────────────────────────
@@ -2536,7 +3031,7 @@ subcmd_help() {
 ufw-containers install [--dry-run] [--no-selfheal] [--unsupported --force]
 
   Wire ufw into Docker's DOCKER-USER chain so plain `ufw allow` and `ufw deny`
-  govern Docker-published ports. Idempotent: re-running strips our own stanza
+  govern Docker-published ports, and wire rootful Podman if it is here. Idempotent: re-running strips our own stanza
   and rewrites it, which is how you pick up new Docker subnets or a new
   version of this tool.
 
@@ -2553,6 +3048,15 @@ ufw-containers install [--dry-run] [--no-selfheal] [--unsupported --force]
                   failure with no other symptom -- so skipping it is a real
                   choice, not a tidiness option.
 
+  --podman-plain-rules, --no-podman-plain-rules
+                  Whether plain `ufw allow|deny` applies to Podman's ports as
+                  it does to Docker's. OFF until you ask for it, because a rule
+                  you wrote for a host service could open a Podman port that is
+                  closed now; install lists those first. Remembered from then
+                  on. `ufw route` rules apply to Podman either way.
+
+  --no-podman     Leave Podman alone, and take out its rules if they are there.
+
   --unsupported   Acknowledge that this host fails the supported-environment
                   preflight. ON ITS OWN THIS STILL REFUSES; it has to be given
                   together with --force.
@@ -2562,7 +3066,7 @@ ufw-containers install [--dry-run] [--no-selfheal] [--unsupported --force]
                   reading it. Installing this way is recorded in the stanza
                   and reported by every `status` run from then on.
 
-  Re-run install after: creating or removing a Docker network, running
+  Re-run install after: creating or removing a container network, running
   `ufw logging on|off`, or upgrading this tool. `status` reports all three.
 H
     ;;

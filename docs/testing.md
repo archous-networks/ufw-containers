@@ -29,6 +29,8 @@ for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
 | `before-init-selftest.sh` | who owns `before.init`, and that the snippet `install` prints satisfies `install` |
 | `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
 | `v6-proxy-selftest.sh` | published ports that `docker-proxy` serves over IPv6 are found, and reported as closed or open correctly |
+| `podman-selftest.sh` | both JSON shapes of `podman network inspect`, which ports an existing rule would open, the order in `FORWARD`, and the generated blocks |
+| `reuse-selftest.sh` | when a merge or a release may use the pull request's result instead of running the tests again, and above all when it may not |
 | `invariant-selftest.sh` | the suite's operator-rule check really fires |
 | `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
 
@@ -210,7 +212,7 @@ which is what the VM legs are for.
 ### The VM legs: each Debian release on its own kernel
 
 `tests/vm-leg.sh <debian-10|11|12|13> <nft|legacy>` boots that release's cloud image under
-KVM and runs the same suite inside it, on 4.19, 5.10, 6.1 and 6.12. They run on every push
+KVM and runs the same suite inside it, on 4.19, 5.10, 6.1 and 6.12. They run on every change
 beside the container legs and take roughly 7 to 17 minutes each. The script refuses to
 run without `/dev/kvm` instead of falling back to slow emulation.
 
@@ -348,6 +350,14 @@ Stated plainly because a matrix that overstates its reach is worse than a small 
 So these legs, with the VM legs, are the **per-push gate**. What they leave open is a real
 machine starting: `tests/cold-boot-check.sh` on hardware you can afford to lose, after
 anything that touches boot or self-heal.
+
+### Podman
+
+`tests/podman-leg.sh <base> <nft|legacy>` boots the same kind of container as a distro leg,
+once with both engines and once with Docker removed, and runs `tests/podman-checks.sh`
+inside it before and after an init boot. Every "blocked" there is paired with an "open" on
+the same port. Skips (a pod or a rootless container that would not start) appear as warnings
+on the job, so they cannot pass for coverage.
 
 ### Three phases the bats suite structurally cannot run
 

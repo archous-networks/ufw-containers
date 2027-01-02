@@ -8,7 +8,7 @@ Severity is the original read: **S1** could leave someone unfiltered or locked o
 Evidence tags: **[verified]** reproduced here · **[suspected]** reasoned, not reproduced ·
 **[unknown]** we do not know.
 
-**Open: P1.** The rest of this file records what was done and why.
+**Nothing is open.** This file records what was done and why.
 Entries there describe the code as it was when they were written; where a later release
 changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE.md).
 
@@ -18,7 +18,7 @@ changed or disproved one, it says so. What was deferred is in [FUTURE.md](FUTURE
 
 | # | | | |
 |---|---|---|---|
-| **P1** | S2 [unknown] | **Support Podman** | See *P1* below. Needs measuring before it can be designed |
+| ~~**P1**~~ | S2 | **Support Podman** | Done in 2.1.0. How it works: [docs/podman.md](docs/podman.md). What was measured first: below |
 
 ### P1 · Podman
 
@@ -42,14 +42,41 @@ containers without a ufw rule, and `ufw route` rules are the way to allow it. On
 one `before.init` hook and one repair unit; a separate marked stanza and separate chains
 per engine.
 
-**Still to measure:** whether declaring Podman's chain and its jump ahead of time, below
-ours, keeps the order across a boot; Docker beside nftables Podman; IPv6; custom networks
-and pods; container access to the internet (tried, but the control failed too, so the
-result says nothing).
+**Also decided:** plain `ufw allow` opens Podman ports as it does Docker's. On a host that
+already runs Podman that can *open* ports an existing plain rule names and that are closed
+today, so `install` lists them first and leaves plain rules off for Podman until the
+operator confirms.
 
-**Still to decide:** whether plain `ufw allow` should open Podman ports as it does
-Docker's. It would match, but on a host that already runs Podman, installing would *open*
-ports that an existing plain rule names and that are closed today.
+**The wiring that works** (round 4, beside the real tool and its hook, on all four systems):
+
+- Podman's check goes **inside `DOCKER-USER`**, above our Docker rules: established
+  traffic returns, Podman to Podman returns, anything else for Podman's subnets goes to a
+  chain that asks `ufw-user-forward`, then `ufw-user-input`, then drops. Docker moves
+  `DOCKER-USER` to the top each time it starts, so the check moves with it.
+- `before.init` empties that chain before ufw deletes its own, and creates Podman's
+  `FORWARD` jump (`NETAVARK_FORWARD`, or `CNI-FORWARD` on Podman 3) if it is missing.
+  Podman finds it and does not add its own above ours. Create it, never declare it in
+  `after.rules`: that would flush Podman's accepts on every reload.
+
+Unwired, each engine reached the other with no rule on all four. Wired, both directions
+were closed; `ufw allow 80` opened both engines; a `ufw route allow` from one subnet to the
+other opened that direction only. This held through a recreated container, a Docker
+restart, two ufw reloads (12 logging chains and the SSH rule intact) and
+`podman network reload`, whichever engine started first. Docker
+once failed its first start with Podman already running, on both Ubuntu runs; the legs now
+start it exactly once in that state and it comes up every time, which leaves systemd's limit
+on rapid restarts as the likely cause.
+
+Also measured: ufw governs custom networks on v4 and v6 (all four) and pods (Ubuntu; they
+would not start in the Debian containers). With nftables Podman (Debian 13), ufw's default
+deny **cuts containers off from the outside**, with or without this tool; on the other
+three Podman's own accept lets them out.
+
+**Built in 2.1.0.** `tests/podman-leg.sh` proves it on all four systems and both iptables
+backends, with Podman alone and beside Docker, before and after an init boot, including what
+was unmeasured above: IPv6 through this wiring, iptables-legacy, and pods on Debian. The
+trials also found that `remove` left the chain `ufw-containers-logging-deny` behind, unused,
+since 2.0.0; it goes now.
 
 ---
 

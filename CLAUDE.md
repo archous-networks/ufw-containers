@@ -19,6 +19,7 @@ rule chains into Docker's `DOCKER-USER` hook.
 | log output, `[UFW CONTAINER BLOCK]`, the syslog audit trail | [docs/logging.md](docs/logging.md) |
 | `--dry-run`, `status --rules`, versioning, backups | [docs/operations.md](docs/operations.md) |
 | host vs container rule scope | [docs/scoping.md](docs/scoping.md) |
+| Podman: its stanza, `FORWARD` order, the confirmation | [docs/podman.md](docs/podman.md) |
 | targeting a single container | [docs/per-container.md](docs/per-container.md) |
 | "why doesn't rule X work" | [docs/caveats.md](docs/caveats.md) |
 | WAF / Cloudflare / reverse-proxy questions | [docs/waf.md](docs/waf.md) |
@@ -52,14 +53,14 @@ rule chains into Docker's `DOCKER-USER` hook.
    answer the same question, one of them is already wrong.
 7. **A check that cannot fail is not a check.** Every gate here has been run against a
    deliberately broken input to prove it fires — `invariant-selftest.sh`,
-   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
+   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `podman-selftest.sh`, `reuse-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
 ## Tests run in GitHub Actions only
 
 **The suite runs in CI, never on the maintenance host.** That host is a production box whose
 live firewall (VPN-only dev ports, public reverse proxy) is governed by this tool, so
-`tests/run.sh`, `tests/container-leg.sh`, `tests/vm-leg.sh` and the `leg-*.sh` phases are not run
+`tests/run.sh`, `tests/container-leg.sh`, `tests/podman-leg.sh`, `tests/vm-leg.sh` and the `leg-*.sh` phases are not run
 there, not even the namespaced legs (they still touch host-wide `nf_log_all_netns` and the kernel
 ring buffer). Push and read the CI result instead. Safe locally: the pure checks that touch no
 firewall: `tests/lint-*.sh` and the `*-selftest.sh` scripts.
@@ -175,3 +176,6 @@ installed.
 | a GitHub artifact name may not contain `:` | and every distro base has one (`debian:12`). All ten legs ran their full suite and all three phases green, then failed on the upload step — and because they uploaded nothing, the README table published with its entire distro section absent while looking perfectly healthy. GH expressions have no string-replace, so build the slug in a step and pass it via `$GITHUB_ENV`. The table now refuses per GROUP, not just on an empty collection |
 | the two `say()` implementations differ | `container-leg.sh` prints `\033[1m== %s\033[0m`; `leg-rootless.sh` and friends print `-- %s`. A parser written against one silently matches nothing from the other, which is how every leg row lost its phase counts. Strip ANSI first and accept both markers. **The cosmetic fix made it worse**: suppressing "load=none" noise on the native job (which genuinely has no phases) also suppressed the evidence that detection was broken on the legs, which do |
 | a Python edit helper that writes once at the END | loses every successful edit when a later one raises. Three coverage fixes printed `ok` and never reached disk; the grep that was supposed to confirm them is what caught it. Write after each edit, and verify with an independent `grep -c` rather than trusting the script's own output |
+| Podman's `FORWARD` jump goes to the very top, but only if it is **missing** | and its chain accepts everything Podman containers send, so above `DOCKER-USER` they reach Docker's with no rule. `before.init` creates the jump first, lower down. Never declare Podman's chain in `after.rules`: that empties it of Podman's rules at every reload |
+| `command -v x` also finds a shell FUNCTION | `detect_engines` shadows a missing `docker` with a function; asked a second time, `command -v docker` said it was installed. Use `type -P` for "is there a binary" |
+| CI runs the tests **once per version of the files** | on the pull request. The merge and the tag reuse that run when the git tree is identical (`tests/reuse-run.sh`), so a one-minute run on `main` is normal. The `verdict` job is what makes "every test job skipped" a failure and not a success; anything that publishes must need it |

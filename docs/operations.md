@@ -216,6 +216,8 @@ safe. Do it after:
 `status` reports all three, so the honest answer to "when" is: whenever `status` tells
 you to.
 
+Creating a **Podman** network counts too.
+
 ## Updating to a new version
 
 ```bash

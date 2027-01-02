@@ -21,9 +21,12 @@ on:
 
 permissions:
   contents: write     # needed to create the release and upload assets
+  actions: read       # the gates look for an earlier run of the same files
 
 jobs:
-  # THE SAME gates main runs, called rather than copied. A release pipeline
+  # THE SAME gates a pull request runs, called rather than copied. If these
+  # exact files already passed them, that result is used (tests/reuse-run.sh);
+  # starting this workflow by hand always runs them all. A release pipeline
   # with its own slightly-different checks eventually ships something main
   # would have rejected.
   gates:
