@@ -1353,13 +1353,6 @@ install_hook() {
             say "  sudo chmod 0750 $f    # then re-run install"
             return 1
         fi
-        if [ "${PODMAN_WIRE:-0}" -eq 1 ] && ! grep -qE '^[^#]*-F ufw-containers-podman' "$f"; then
-            bad "$f is your own, and does not handle Podman yet"
-            say "  'ufw reload' would leave the firewall half-built. Either run install with"
-            say "  --no-podman, or copy flush_podman and order_podman, and the calls to them,"
-            say "  from the hook this tool generates:  grep -n '_podman' $0"
-            return 1
-        fi
         say "$f is your own and already empties DOCKER-USER; leaving it alone"
         return 0
     fi
@@ -1454,6 +1447,12 @@ INIT
     chmod 0750 "$f"
 }
 
+# False only for an operator's own hook that lacks the Podman part. Any other
+# hook is replaced by ours, or refused by install_hook for its own reasons.
+hook_handles_podman() {
+    [ "$(hook_kind)" != merged ] || grep -qE '^[^#]*-F ufw-containers-podman' "$BEFORE_INIT"
+}
+
 # Decide what install does about Podman, and say so. Plain ufw rules are never
 # switched on for Podman without being asked for: a rule written for a host
 # service would open a Podman port that is closed today.
@@ -1464,6 +1463,15 @@ plan_podman() {   # $1 = wanted  $2 = plain rules: 1, 0 or "" (keep)  $3 = force
     if ! podman_proven && [ "$3" -eq 0 ]; then
         warn "Podman is here, but this tool has not been proven with it on this platform"
         warn "($(host_matrix_key)), so it is left alone. --unsupported --force wires it anyway."
+        return 0
+    fi
+    # The operator's own before.init, without the Podman part. Wiring Podman
+    # would leave `ufw reload` half-built; refusing would stop a Docker host
+    # from upgrading because somebody installed Podman on it. So do neither.
+    if ! hook_handles_podman; then
+        warn "Podman is here, but $BEFORE_INIT is your own and does not handle it,"
+        warn "so Podman is left alone. To wire it, copy flush_podman and order_podman, and"
+        warn "the calls to them, from the hook in this tool:  grep -n '_podman' $0"
         return 0
     fi
     PODMAN_WIRE=1

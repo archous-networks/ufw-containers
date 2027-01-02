@@ -106,6 +106,23 @@ PODMAN_WIRE=0
 is "not wiring Podman writes no block" "" "$(podman_stanza 4)"
 is "...and no jump in Docker's" 0 "$(stanza 4 | grep -c podman)"
 
+# ── an operator's own before.init ──────────────────────────────────────────
+for f in hook_handles_podman plan_podman; do
+    # shellcheck disable=SC1090
+    source <(sed -n "/^$f() {/,/^}/p" "$TOOL")
+done
+warn() { echo "warn: $*"; }; say() { :; }; ok() { :; }; head_() { :; }
+podman_proven() { true; }; ufw_default_routed() { echo deny; }; podman_plain_confirmed() { false; }
+BEFORE_INIT="$T/hook"
+wires() { hook_kind() { echo "$KIND"; }; plan_podman 1 "" 0 >"$T/said"; echo "$PODMAN_WIRE"; }
+echo 'iptables -F DOCKER-USER' > "$BEFORE_INIT"
+KIND=merged; is "their hook without the Podman part: left alone" 0 "$(wires)"
+is "...and told so" 1 "$(grep -c 'is left alone' "$T/said")"
+KIND=stock;  is "a stock hook: wired" 1 "$(wires)"
+KIND=ours;   is "our hook: wired" 1 "$(wires)"
+echo '"$ipt" -F ufw-containers-podman' >> "$BEFORE_INIT"
+KIND=merged; is "their hook with the Podman part: wired" 1 "$(wires)"
+
 # ── rootless ports ─────────────────────────────────────────────────────────
 ps() { echo alice; }
 SS='tcp LISTEN 0 4096 *:8080 *:* users:(("rootlessport",pid=10,fd=10))

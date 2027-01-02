@@ -87,8 +87,8 @@ It names the outgoing interface, so it does not open the way to Docker's contain
   do not apply to it, and next to Docker the two can reach each other. `status` goes red.
 - **If ufw's default routed policy is `allow`**, Podman's ports are open today and `install`
   closes the ones no rule allows. It warns first.
-- **Your own `before.init`** needs the Podman part as well. `install` refuses, and says what
-  to copy.
+- **Your own `before.init`** needs the Podman part as well. Without it `install` wires Docker,
+  leaves Podman alone, and says what to copy.
 - `podman-docker`, the package that makes `docker` mean Podman, is recognised as Podman.
 - On Ubuntu 22.04, containers on networks **you create** do not start, with or without this
   tool: its Podman writes CNI version 1.0.0 and its plugins only read up to 0.4.0.
