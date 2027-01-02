@@ -51,13 +51,18 @@ it answers a question nobody asked while looking like it answered the real one.
 ## What a release guarantees
 
 The artifact is attached by `.github/workflows/release.yml`, and the publish job
-`needs:` the full test matrix: the lint job, **five** native `bats` legs, **twelve distro
+`needs:` a full, green test matrix for exactly the files being released: the lint job, **five** native `bats` legs, **twelve distro
 legs** (the whole suite inside a real Debian or Ubuntu release, on both iptables
-backends) and **eight VM legs** (the same on each Debian release's own kernel). The five native legs span both IPv6
+backends), **eight Podman legs** and **eight VM legs** (the suite on each Debian release's own kernel). The five native legs span both IPv6
 configurations, both iptables backends and both pinned runner images, with a
 same-configuration pair across the two images so the kernel is an isolated axis.
-**The artifact cannot exist unless every leg was green** — shellcheck, the ten
-pure-logic gates, and every native, distro and VM leg including iptables-legacy.
+**The artifact cannot exist unless every leg was green** — shellcheck, the pure-logic
+gates, and every native, distro, Podman and VM leg including iptables-legacy.
+
+Normally that run is the pull request's. The merge and the tag have the same files, so they
+reuse its result instead of repeating it. `tests/reuse-run.sh` decides, by the git *tree*:
+if one file differs, the run is older than six days, it came from a fork, or GitHub does not
+answer, everything runs again. `tests/reuse-selftest.sh` proves it refuses each of those.
 
 The coverage job runs in that matrix too but is `continue-on-error`, deliberately: it is
 advisory, and a release should not be blocked by a number no threshold is set against.
@@ -83,11 +88,11 @@ git tag -a vX.Y.Z -m 'vX.Y.Z'
 git push origin vX.Y.Z
 ```
 
-The workflow runs the full matrix, then publishes `ufw-containers` and `SHA256SUMS`. If any
+The workflow needs a full green matrix for these files (the pull request's, or a new run), then publishes `ufw-containers` and `SHA256SUMS`. If any
 leg fails, the tag exists but **no artifact does** — which is the correct outcome, and
 visible rather than silent.
 
-`workflow_dispatch` can re-run the publish for an existing tag, for the case where the
+`workflow_dispatch` always runs the full matrix again. It can also publish an existing tag, for the case where the
 release step itself failed after a green matrix. **Start it from the tag, not from
 `main`** (`gh workflow run release.yml --ref vX.Y.Z -f tag=vX.Y.Z`): the gates test the
 ref the run starts from, and the publish job refuses if that is not the tag.

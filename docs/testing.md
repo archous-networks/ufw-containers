@@ -30,6 +30,7 @@ for t in tests/lint-*.sh tests/*-selftest.sh; do "$t" || echo "FAILED: $t"; done
 | `firewall-backend-selftest.sh`, `ufw-ipv6-selftest.sh` | Docker's firewall backend and ufw's `IPV6=` switch are read correctly |
 | `v6-proxy-selftest.sh` | published ports that `docker-proxy` serves over IPv6 are found, and reported as closed or open correctly |
 | `podman-selftest.sh` | both JSON shapes of `podman network inspect`, which ports an existing rule would open, the order in `FORWARD`, and the generated blocks |
+| `reuse-selftest.sh` | when a merge or a release may use the pull request's result instead of running the tests again, and above all when it may not |
 | `invariant-selftest.sh` | the suite's operator-rule check really fires |
 | `lint-functions.sh`, `lint-supported.sh`, `lint-version.sh`, `lint-sanitize.sh` | functions and help exist, docs match the platform matrix, versions agree, nothing identifying is committed |
 
@@ -211,7 +212,7 @@ which is what the VM legs are for.
 ### The VM legs: each Debian release on its own kernel
 
 `tests/vm-leg.sh <debian-10|11|12|13> <nft|legacy>` boots that release's cloud image under
-KVM and runs the same suite inside it, on 4.19, 5.10, 6.1 and 6.12. They run on every push
+KVM and runs the same suite inside it, on 4.19, 5.10, 6.1 and 6.12. They run on every change
 beside the container legs and take roughly 7 to 17 minutes each. The script refuses to
 run without `/dev/kvm` instead of falling back to slow emulation.
 

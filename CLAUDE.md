@@ -53,7 +53,7 @@ rule chains into Docker's `DOCKER-USER` hook.
    answer the same question, one of them is already wrong.
 7. **A check that cannot fail is not a check.** Every gate here has been run against a
    deliberately broken input to prove it fires — `invariant-selftest.sh`,
-   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `podman-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
+   `ssh-detect-selftest.sh`, `ssh-access-selftest.sh`, `before-init-selftest.sh`, `rename-selftest.sh`, `v6-proxy-selftest.sh`, `podman-selftest.sh`, `reuse-selftest.sh`, `lint-supported.sh`, `lint-functions.sh`,
    `cold-boot-check.sh`. Two of them were found vacuous exactly this way.
 
 ## Tests run in GitHub Actions only
@@ -178,3 +178,4 @@ installed.
 | a Python edit helper that writes once at the END | loses every successful edit when a later one raises. Three coverage fixes printed `ok` and never reached disk; the grep that was supposed to confirm them is what caught it. Write after each edit, and verify with an independent `grep -c` rather than trusting the script's own output |
 | Podman's `FORWARD` jump goes to the very top, but only if it is **missing** | and its chain accepts everything Podman containers send, so above `DOCKER-USER` they reach Docker's with no rule. `before.init` creates the jump first, lower down. Never declare Podman's chain in `after.rules`: that empties it of Podman's rules at every reload |
 | `command -v x` also finds a shell FUNCTION | `detect_engines` shadows a missing `docker` with a function; asked a second time, `command -v docker` said it was installed. Use `type -P` for "is there a binary" |
+| CI runs the tests **once per version of the files** | on the pull request. The merge and the tag reuse that run when the git tree is identical (`tests/reuse-run.sh`), so a one-minute run on `main` is normal. The `verdict` job is what makes "every test job skipped" a failure and not a success; anything that publishes must need it |

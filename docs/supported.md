@@ -37,7 +37,7 @@ Matching is on **distro + major version + iptables backend**. ufw and Docker ver
 recorded but deliberately *not* matched on — they move constantly, and gating on them
 would turn every routine upgrade into a refusal.
 
-**Every one of those rows is re-proven on every push.** A leg runs the whole
+**Every one of those rows is re-proven on every change.** A leg runs the whole
 suite inside that actual distribution, with its own systemd and its own Docker daemon —
 see [testing.md](testing.md#the-distro-matrix--real-distributions-in-containers). The
 range covered is iptables **1.8.2 → 1.8.11**, ufw **0.36 → 0.36.2**, Docker **20.10 →

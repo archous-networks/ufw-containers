@@ -135,8 +135,10 @@ BODY="$(mktemp)"
     echo
 
     run_line=""
-    [ -n "${GITHUB_RUN_ID:-}" ] && run_line=" · [run ${GITHUB_RUN_NUMBER:-?}](https://github.com/${GITHUB_REPOSITORY:-archous-networks/ufw-containers}/actions/runs/${GITHUB_RUN_ID})"
-    echo "Every combination below runs on **every push**. Last updated $(date -u '+%Y-%m-%d %H:%M UTC')${run_line}, commit \`$(printf '%.7s' "${GITHUB_SHA:-unknown}")\`."
+    # TESTED_RUN: a merge reuses the run of its pull request. Link that one.
+    local_run="${TESTED_RUN:-${GITHUB_RUN_ID:-}}"
+    [ -n "$local_run" ] && run_line=" · [the run](https://github.com/${GITHUB_REPOSITORY:-archous-networks/ufw-containers}/actions/runs/$local_run)"
+    echo "Every combination below runs on **every change, before it is merged**. Last updated $(date -u '+%Y-%m-%d %H:%M UTC')${run_line}, commit \`$(printf '%.7s' "${GITHUB_SHA:-unknown}")\`."
     echo
 
     # ── the real-VM legs ───────────────────────────────────────────────────
