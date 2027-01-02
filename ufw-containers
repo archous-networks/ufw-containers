@@ -623,7 +623,10 @@ HAVE_PODMAN=0
 detect_engines() {
     HAVE_DOCKER=0; HAVE_PODMAN=0
     # The `podman-docker` package installs a `docker` command that IS podman.
-    if command -v docker >/dev/null 2>&1 \
+    # `type -P`, not `command -v`: install asks twice, and the second time
+    # `command -v` would find the stand-in function below.
+    unset -f docker
+    if type -P docker >/dev/null \
        && ! docker --version 2>/dev/null | grep -i podman >/dev/null; then
         HAVE_DOCKER=1
     else
@@ -1073,7 +1076,7 @@ podman_forward_chain() {
 # being supported because somebody installed Podman on it.
 podman_proven() {
     case "$(host_matrix_key)" in
-        'debian|12|nf_tables'|'debian|13|nf_tables'|'ubuntu|22|nf_tables'|'ubuntu|24|nf_tables') return 0 ;;
+        'debian|12|'*|'debian|13|'*|'ubuntu|22|'*|'ubuntu|24|'*) return 0 ;;
     esac
     return 1
 }
@@ -1876,7 +1879,12 @@ cmd_remove() {
     # Before the reload: our hook is gone, and this chain would hold ufw's.
     for ipt in iptables ip6tables; do "$ipt" -F "$PODMAN_CHAIN" 2>/dev/null; done
     ufw reload 2>&1 | sed 's/^/  /'
-    for ipt in iptables ip6tables; do "$ipt" -X "$PODMAN_CHAIN" 2>/dev/null; done
+    # And our own chains, which ufw does not know about and would leave behind.
+    for ipt in iptables ip6tables; do
+        "$ipt" -X "$PODMAN_CHAIN" 2>/dev/null
+        "$ipt" -F ufw-containers-logging-deny 2>/dev/null
+        "$ipt" -X ufw-containers-logging-deny 2>/dev/null
+    done
     cmd_status || true
 
     if [ "$wipe" -eq 1 ]; then
