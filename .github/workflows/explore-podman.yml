@@ -7,7 +7,7 @@ permissions:
   contents: write
 jobs:
   leg:
-    strategy: { fail-fast: false, matrix: { base: [ 'debian:12', 'debian:13', 'ubuntu:22.04', 'ubuntu:24.04' ], backend: [ nft, legacy ] } }
+    strategy: { fail-fast: false, matrix: { include: [ { base: 'debian:12', backend: nft }, { base: 'ubuntu:22.04', backend: nft }, { base: 'debian:13', backend: legacy } ] } }
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:

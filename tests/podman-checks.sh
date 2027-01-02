@@ -191,6 +191,16 @@ if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:180
     is "status lists it" info "$(key podman-rootless)"
 else skip "rootless container did not answer: $(tail -1 /tmp/o | cut -c1-160)"; fi
 
+if [ "$MODE" = both ]; then
+    say "an operator's own before.init, without the Podman part"
+    cp -a /etc/ufw/before.init /root/hook.ours
+    printf '%s\n' '#!/bin/sh' 'for i in iptables ip6tables; do $i -F DOCKER-USER; $i -A DOCKER-USER -j RETURN; done 2>/dev/null' 'exit 0' > /etc/ufw/before.init
+    $T install "${FORCE[@]}" >/tmp/o 2>&1; r=$?; is "install still succeeds" 0 $r; [ $r = 0 ] || tail -40 /tmp/o
+    is "Docker wired, Podman not" "1 0" "$(grep -cx '# BEGIN UFW-CONTAINERS' /etc/ufw/after.rules) $(grep -cx '# BEGIN UFW-CONTAINERS-PODMAN' /etc/ufw/after.rules)"
+    ufw reload >/dev/null; ufw reload >/dev/null; healthy "two reloads with their hook"
+    cp -a /root/hook.ours /etc/ufw/before.init
+fi
+
 say "rescue, and back"
 $T rescue >/tmp/o 2>&1; healthy "rescued"; is "the blocks are out" 0 "$(grep -c UFW-CONTAINERS /etc/ufw/after.rules)"
 $T install --podman-plain-rules "${FORCE[@]}" >/tmp/o 2>&1; $T status >/tmp/o 2>&1; is "installed again, green" 0 $?
