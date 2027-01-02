@@ -21,6 +21,20 @@ is() {   # label, wanted, got
 }
 flat() { paste -sd' ' -; }
 
+# ── which engines ──────────────────────────────────────────────────────────
+# In a subshell with only the PATH it names: a `docker` that is not there, one
+# that is, and podman-docker's. Asked twice, because install does.
+B="$(mktemp -d)"; ln -s "$(type -P grep)" "$(type -P id)" "$(type -P bash)" "$B/"
+engines() { (
+    source <(sed -n '/^detect_engines() {/,/^}/p' "$TOOL")
+    PATH="$B"; hash -r; detect_engines; detect_engines; echo "$HAVE_DOCKER" ); }
+is "no docker, asked twice" 0 "$(engines)"
+printf '#!%s\necho "Docker version 29.1.3"\n' "$B/bash" > "$B/docker"; chmod +x "$B/docker"
+is "docker" 1 "$(engines)"
+printf '#!%s\necho "podman version 4.3.1"\n' "$B/bash" > "$B/docker"
+is "podman-docker is not Docker" 0 "$(engines)"
+rm -rf "$B"
+
 # ── networks ───────────────────────────────────────────────────────────────
 HAVE_PODMAN=1; HAVE_DOCKER=1; JSON=""
 ufw_python() { echo python3; }

@@ -118,6 +118,15 @@ if [ "$MODE" = both ]; then
     systemctl reset-failed docker 2>/dev/null; systemctl restart docker || echo "restart: $(systemctl show docker -p Result)"
     docker_up || fail "docker did not come back"; sleep 2; cross "docker restarted" no no
 fi
+if [ "$MODE" = both ]; then
+    # Podman up before Docker, and Docker started ONCE. Measuring this by hand
+    # saw Docker fail its first start here; the limit on restarts is cleared
+    # first, so a failure now is about the rules.
+    systemctl stop docker.socket docker; pod_up; systemctl reset-failed docker docker.socket 2>/dev/null
+    if systemctl start docker; then pass "docker starts with Podman already running"; else
+        fail "docker did not start with Podman already running ($(systemctl show docker -p Result))"; journalctl -u docker --no-pager | tail -15; fi
+    docker_up; sleep 2; cross "podman first" no no
+fi
 is "closed" 000 "$(out 18080)"; ufw allow 80/tcp >/dev/null; is "open with a rule" 200 "$(out 18080)"; cross "allow 80" yes yes
 ufw delete allow 80/tcp >/dev/null
 
@@ -136,6 +145,9 @@ say "a new network, IPv4 and IPv6"
 # Podman 3 takes one subnet; --ipv6 with its own subnet is the form both know.
 podman network create --ipv6 --subnet fd00:89::/64 six >/dev/null || fail "could not create a v6 network"
 podman network create --subnet 10.89.7.0/24 four >/dev/null || fail "could not create a v4 network"
+# Ubuntu 22.04 ships a Podman that writes CNI 1.0.0 files and plugins that only
+# read 0.4.0, so there no created network works until the version is edited.
+sed -i 's/"cniVersion": "1.0.0"/"cniVersion": "0.4.0"/' /etc/cni/net.d/*.conflist 2>/dev/null
 is "status reports the uncovered networks" bad "$(key podman-subnet-drift)"
 $T install "${FORCE[@]}" >/tmp/o 2>&1; is "install covers them" ok "$(key podman-subnet-drift)"
 podman run -d --name c4 --network four -p 18084:80 $IMG "${WEB[@]}" >/dev/null || fail "c4"
@@ -150,7 +162,7 @@ if podman pod create --name p1 -p 18085:80 >/tmp/o 2>&1 && podman run -d --pod p
     sleep 2; is "closed" 000 "$(out 18085)"; ufw allow 80/tcp >/dev/null; is "open with a rule" 200 "$(out 18085)"
     $T containers | grep 18085 >/dev/null && pass "its port is listed" || fail "its port is not listed"
     ufw delete allow 80/tcp >/dev/null
-else skip "pod did not start: $(tail -1 /tmp/o | cut -c1-120)"; fi
+else skip "pod did not start: $(tr "\n" " " < /tmp/o | cut -c1-600)"; fi
 
 say "outbound"
 if [ "$(inp http://10.97.0.2:8000/)" = yes ]; then
@@ -166,7 +178,7 @@ fi
 say "rootless"
 useradd -m -u 4321 rl 2>/dev/null; grep '^rl:' /etc/subuid >/dev/null || { echo rl:500000:65536 >> /etc/subuid; echo rl:500000:65536 >> /etc/subgid; }
 mkdir -p /run/user/4321; chown rl /run/user/4321; chmod 644 /home/img.tar
-rlp() { (cd /home/rl && sudo -u rl env -i PATH="$PATH" HOME=/home/rl XDG_RUNTIME_DIR=/run/user/4321 podman --cgroup-manager=cgroupfs "$@"); }
+rlp() { (cd /home/rl && sudo -u rl env -i PATH="$PATH" HOME=/home/rl XDG_RUNTIME_DIR=/run/user/4321 podman --runtime crun --cgroup-manager=cgroupfs "$@"); }
 rlp load -q -i /home/img.tar >/tmp/o 2>&1; rlp run -d --cgroups=disabled --name r1 -p 18081:80 $IMG "${WEB[@]}" >/tmp/o 2>&1; sleep 4
 if [ "$(curl -s -o /dev/null -w '%{http_code}' --max-time 4 http://127.0.0.1:18081/)" = 200 ]; then
     is "closed" 000 "$(out 18081)"; ufw allow 18081/tcp >/dev/null; is "open by the PUBLISHED port" 200 "$(out 18081)"; ufw delete allow 18081/tcp >/dev/null

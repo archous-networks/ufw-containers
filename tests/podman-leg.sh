@@ -30,7 +30,7 @@ for mode in $MODES; do
     drop=""; [ "$mode" = alone ] && drop="apt-get purge -y -qq 'docker*' 'containerd*' && rm -rf /var/lib/docker && ! command -v docker &&"
     docker build -q -t "podman-leg-$mode" - <<D || exit 1
 FROM podman-leg-base
-RUN apt-get update -qq && $drop apt-get install -y -qq podman uidmap slirp4netns fuse-overlayfs python3 && { apt-get install -y -qq passt || true; } && { apt-get install -y -qq golang-github-containernetworking-plugin-dnsname || true; }
+RUN apt-get update -qq && $drop apt-get install -y -qq podman uidmap slirp4netns fuse-overlayfs python3 crun && { apt-get install -y -qq passt || true; } && { apt-get install -y -qq catatonit || true; }
 D
 done
 docker pull -q "$IMG" >/dev/null || exit 1
