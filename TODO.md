@@ -42,15 +42,41 @@ containers without a ufw rule, and `ufw route` rules are the way to allow it. On
 one `before.init` hook and one repair unit; a separate marked stanza and separate chains
 per engine.
 
-**Still to measure:** whether declaring Podman's chain and its jump ahead of time, below
-ours, keeps the order across a boot; Docker beside nftables Podman; IPv6; custom networks
-and pods; container access to the internet (tried, but the control failed too, so the
-result says nothing).
-
 **Also decided:** plain `ufw allow` opens Podman ports as it does Docker's. On a host that
 already runs Podman that can *open* ports an existing plain rule names and that are closed
 today, so `install` lists them first and leaves plain rules off for Podman until the
 operator confirms.
+
+**The wiring that works** (round 4, beside the real tool and its hook, on all four systems):
+
+- Podman's check goes **inside `DOCKER-USER`**, above our Docker rules: established
+  traffic returns, Podman to Podman returns, anything else for Podman's subnets goes to a
+  chain that asks `ufw-user-forward`, then `ufw-user-input`, then drops. Docker moves
+  `DOCKER-USER` to the top each time it starts, so the check moves with it.
+- `before.init` empties that chain before ufw deletes its own, and creates Podman's
+  `FORWARD` jump (`NETAVARK_FORWARD`, or `CNI-FORWARD` on Podman 3) if it is missing.
+  Podman finds it and does not add its own above ours. Create it, never declare it in
+  `after.rules`: that would flush Podman's accepts on every reload.
+
+Unwired, each engine reached the other with no rule on all four. Wired, both directions
+were closed; `ufw allow 80` opened both engines; a `ufw route allow` from one subnet to the
+other opened that direction only. This held through a recreated container, a Docker
+restart, two ufw reloads (12 logging chains and the SSH rule intact) and
+`podman network reload`, whichever engine started first. One hole: on both Ubuntu runs Docker
+failed its first start in the Podman-first order. It started on the next try with the same
+rules, so systemd's restart limit is the likely cause, not confirmed.
+
+Also measured: ufw governs custom networks on v4 and v6 (all four) and pods (Ubuntu; they
+would not start in the Debian containers). With nftables Podman (Debian 13), ufw's default
+deny **cuts containers off from the outside**, with or without this tool; on the other
+three Podman's own accept lets them out.
+
+**Build, as 2.1.0:** (1) detect Podman, rootful and rootless, and its subnets; (2) the
+second stanza, the hook and `remove`; (3) the confirmation in `install`; (4) `status`:
+per-engine wiring, drift, rootless ports, and the Debian 13 outbound block with the rule
+that fixes it; (5) CI legs for Podman alone and both engines. **Not measured yet, so the
+legs must:** Podman with no Docker, a real init boot, IPv6 through this wiring,
+iptables-legacy, and pods on Debian.
 
 ---
 
